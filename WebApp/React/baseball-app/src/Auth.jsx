@@ -6,7 +6,6 @@ export default function Auth() {
   const [email, setEmail] = useState('')
   const [otp, setOtp] = useState('')
   const [otpSent, setOtpSent] = useState(false)
-  const [isSignUp, setIsSignUp] = useState(false)
   const [message, setMessage] = useState('')
   const [loading, setLoading] = useState(false)
 
@@ -18,7 +17,7 @@ export default function Auth() {
       const trimmedEmail = email.trim()
       const { error } = await supabase.auth.signInWithOtp({
         email: trimmedEmail,
-        options: { shouldCreateUser: isSignUp },
+        options: { shouldCreateUser: false },
       })
       if (error) throw error
 
@@ -69,12 +68,12 @@ export default function Auth() {
         <CardContent>
         <Typography className="auth-brand" component="p" variant="overline">BASEBALL CLUB</Typography>
         <Typography className="auth-title" component="h1" id="auth-title" variant="h5">
-          {otpSent ? '確認コードを入力' : isSignUp ? '新規登録' : 'ログイン'}
+          {otpSent ? '確認コードを入力' : 'ログイン'}
         </Typography>
         <Typography className="auth-description">
           {otpSent
             ? `${email} に確認コードを送信しました。`
-            : '野球クラブの収支・支出管理'}
+            : '管理者から招待されたメールアドレスでログインしてください。'}
         </Typography>
 
         <form className="auth-form" onSubmit={handleSubmit}>
@@ -115,9 +114,7 @@ export default function Auth() {
               ? '処理中...'
               : otpSent
                 ? '確認してログイン'
-                : isSignUp
-                  ? '確認コードを送信して登録'
-                  : '確認コードを送信'}
+                : '確認コードを送信'}
           </Button>
         </form>
 
@@ -148,19 +145,7 @@ export default function Auth() {
               メールアドレスを変更する
             </Button>
           </>
-        ) : (
-          <Button
-            className="auth-toggle"
-            variant="text"
-            type="button"
-            onClick={() => {
-              setIsSignUp(!isSignUp)
-              setMessage('')
-            }}
-          >
-            {isSignUp ? 'ログイン画面に戻る' : '新規アカウントを登録する'}
-          </Button>
-        )}
+        ) : null}
         </CardContent>
       </Card>
     </main>

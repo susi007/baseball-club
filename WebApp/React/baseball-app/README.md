@@ -17,6 +17,7 @@
 - 備品をすべて廃棄すると、その備品の変更履歴も消去されます。同じ名前で再登録した場合は新しい履歴として管理します。
 - 収入・支出一覧は登録日が新しい順、備品管理一覧は変更日が新しい順に表示します。
 - 収入と支出の登録・編集・削除は管理者のみ可能です。備品の管理者・個数の変更はログインユーザーが行え、変更履歴を確認できます。
+- 新しいメンバーは管理者がアプリ内の「メンバー招待」から招待します。招待時に「一般メンバー」または「管理者」を選択できます。一般ユーザーの新規登録は無効です。
 - 収入・支出・備品の管理情報はSupabase Databaseに保存します。同じ備品名はまとめて管理し、購入者別の初期個数を管理者別に振り分けられます。備品は廃棄確認後に一覧から非表示になり、変更履歴は廃棄時に消去されます。
 - 公開URL:  https://baseball-club.vercel.app/
 - GitHubの`main`ブランチへの変更はVercelからデプロイされます。
@@ -36,7 +37,7 @@
    VITE_SUPABASE_PUBLISHABLE_KEY=your-supabase-publishable-key
    ```
 
-5. Supabase Authenticationで、アプリの公開URLをSite URLおよびRedirect URLsに設定します。
+5. Supabase Authenticationで、アプリの公開URLをSite URLおよびRedirect URLsに設定し、一般ユーザーの新規登録を無効にします（Authentication > Settings の **Allow new users to sign up** をオフ）。招待されたアカウントはメール内の招待リンクから登録を完了します。
 6. Supabase Dashboardの **Authentication > Email Templates** で、**Magic Link** テンプレートの本文を確認コードを含む内容に変更します。既定のリンク用 `{{ .ConfirmationURL }}` は使わず、`{{ .Token }}` を表示してください。たとえば本文を次のようにします。
 
    ```html
@@ -45,7 +46,15 @@
    ```
 
    メールプロバイダーの **Confirm email** が有効な場合は、**Confirm signup** テンプレートの本文も `supabase/templates/confirm_signup.html` の内容に変更してください。このテンプレートにはURLを含めず、確認コードだけを表示します。Supabase Dashboardのテンプレート設定はVercelへのデプロイでは反映されないため、Dashboardでも設定してください。設定後、ログイン画面でメールに届いた6桁のコードを入力します。
-7. 管理者アカウントをSupabase Authenticationに登録します。管理者を追加・削除するときは、`src/App.jsx`の`ADMIN_EMAILS`と`public.club_admins`テーブルのメールアドレスを一致させてください。テーブルの更新例は`supabase/migrations/admin_acount_operation.sql`を参照してください。管理者変更のために初期migrationを再実行する必要はありません。
+7. Supabase Dashboardの **Authentication > Email Templates > Invite user** で招待メールの本文を設定し、招待URL（`{{ .ConfirmationURL }}`）が含まれることを確認します。
+8. Edge Functionの招待後の遷移先を設定してデプロイします。`INVITE_REDIRECT_URL`にはアプリの公開URLを指定し、そのURLをAuthenticationのRedirect URLsにも登録します。
+   ```sh
+   supabase link --project-ref <project-ref>
+   supabase secrets set INVITE_REDIRECT_URL=https://baseball-club.vercel.app
+   supabase functions deploy invite-member
+   ```
+   Edge Functionに必要なSupabase URLとService Role KeyはSupabaseが提供します。Service Role Keyをアプリの環境変数やフロントエンドコードに設定しないでください。
+9. 初期管理者はSupabase Dashboardの **Authentication > Users > Invite user** から招待します。`setup.sql`に登録済みの初期管理者メールアドレスと一致することを確認してください。初期管理者がログインした後は、アプリ内の「メンバー招待」から招待できます。初期管理者の変更・確認例は`supabase/migrations/admin_acount_operation.sql`を参照してください。過去に作成された未承認アカウントがある場合は、Dashboardで確認し、参加を許可しないユーザーを無効化または削除してください。新規登録を無効にしても、既存アカウントは自動では無効になりません。
 
 ## ローカルでの起動
 

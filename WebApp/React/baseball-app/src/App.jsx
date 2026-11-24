@@ -6,6 +6,10 @@ import {
   Card,
   CardContent,
   CircularProgress,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   FormControl,
   FormControlLabel,
   IconButton,
@@ -132,15 +136,12 @@ function App({ darkMode, onDarkModeChange }) {
   const [inviteError, setInviteError] = useState('')
   const [inviteMessage, setInviteMessage] = useState('')
   const [isInviting, setIsInviting] = useState(false)
+  const [isInvitationOpen, setIsInvitationOpen] = useState(false)
 
   const isAdmin =
     Boolean(user && adminPermission?.userId === user.id && adminPermission.isAdmin)
   const adminPermissionError =
     user && adminPermission?.userId === user.id ? adminPermission.error : ''
-  const visibleManagementTab =
-    activeManagementTab === 'members' && !isAdmin
-      ? 'income'
-      : activeManagementTab
 
   useEffect(() => {
     function updateSummarySize() {
@@ -153,8 +154,8 @@ function App({ darkMode, onDarkModeChange }) {
   }, [])
 
   useEffect(() => {
-    window.sessionStorage.setItem(MANAGEMENT_TAB_KEY, visibleManagementTab)
-  }, [visibleManagementTab])
+    window.sessionStorage.setItem(MANAGEMENT_TAB_KEY, activeManagementTab)
+  }, [activeManagementTab])
 
   useEffect(
     () => () => {
@@ -1728,16 +1729,101 @@ function App({ darkMode, onDarkModeChange }) {
             </svg>
           </IconButton>
           </Tooltip>
-          <Button
-            variant="outlined"
-            size="small"
-            type="button"
-            onClick={() => supabase.auth.signOut()}
-          >
-            ログアウト
-          </Button>
+          <div className="header-account-actions">
+            <Button
+              variant="outlined"
+              size="small"
+              type="button"
+              onClick={() => supabase.auth.signOut()}
+            >
+              ログアウト
+            </Button>
+            {isAdmin && (
+              <Button
+                variant="outlined"
+                size="small"
+                type="button"
+                aria-haspopup="dialog"
+                onClick={() => {
+                  setInviteError('')
+                  setInviteMessage('')
+                  setIsInvitationOpen(true)
+                }}
+              >
+                メンバーを招待
+              </Button>
+            )}
+          </div>
         </div>
       </header>
+
+      {isAdmin && (
+          <Dialog
+            open={isInvitationOpen}
+            onClose={() => {
+              if (!isInviting) setIsInvitationOpen(false)
+            }}
+            aria-labelledby="invitation-title"
+            fullWidth
+            maxWidth="xs"
+          >
+            <form onSubmit={handleInvitationSubmit}>
+              <DialogTitle id="invitation-title">メンバーを招待</DialogTitle>
+              <DialogContent>
+                <Typography component="p" sx={{ mb: 2 }}>
+                  招待メールのリンクから参加できます。招待後のログインは確認コード方式です。
+                </Typography>
+                <div className="auth-form">
+                  <TextField
+                    id="invite-email"
+                    label="メールアドレス"
+                    type="email"
+                    autoComplete="email"
+                    fullWidth
+                    value={inviteEmail}
+                    onChange={(event) => setInviteEmail(event.target.value)}
+                    required
+                  />
+                  <FormControl fullWidth>
+                    <InputLabel id="invite-role-label">権限</InputLabel>
+                    <Select
+                      labelId="invite-role-label"
+                      id="invite-role"
+                      value={inviteRole}
+                      label="権限"
+                      onChange={(event) => setInviteRole(event.target.value)}
+                    >
+                      <MenuItem value="member">一般メンバー</MenuItem>
+                      <MenuItem value="admin">管理者</MenuItem>
+                    </Select>
+                  </FormControl>
+                </div>
+                {inviteError && (
+                  <Alert severity="error" role="alert" sx={{ mt: 2 }}>
+                    {inviteError}
+                  </Alert>
+                )}
+                {inviteMessage && (
+                  <Alert severity="success" role="status" sx={{ mt: 2 }}>
+                    {inviteMessage}
+                  </Alert>
+                )}
+              </DialogContent>
+              <DialogActions>
+                <Button
+                  type="button"
+                  disabled={isInviting}
+                  onClick={() => setIsInvitationOpen(false)}
+                >
+                  閉じる
+                </Button>
+                <Button type="submit" variant="contained" disabled={isInviting}>
+                  {isInviting ? '招待中...' : '招待メールを送信'}
+                </Button>
+              </DialogActions>
+            </form>
+          </Dialog>
+      )}
 
       {announcement && (announcement.content || announcement.error || isAdmin) && (
         <aside className="announcement" aria-labelledby="announcement-title">
@@ -1781,7 +1867,7 @@ function App({ darkMode, onDarkModeChange }) {
         >
           <Tabs
             className="management-tabs"
-            value={visibleManagementTab}
+            value={activeManagementTab}
             onChange={(_event, value) => setActiveManagementTab(value)}
             aria-label="管理項目"
             variant="fullWidth"
@@ -1789,9 +1875,6 @@ function App({ darkMode, onDarkModeChange }) {
             <Tab id="income-tab" aria-controls="income-panel" value="income" label="収入管理" />
             <Tab id="expense-tab" aria-controls="expense-panel" value="expense" label="支出管理" />
             <Tab id="equipment-tab" aria-controls="equipment-panel" value="equipment" label="備品管理" />
-            {isAdmin && (
-              <Tab id="members-tab" aria-controls="members-panel" value="members" label="メンバー招待" />
-            )}
           </Tabs>
           <div className="summary-cards">
             {[
@@ -1820,7 +1903,7 @@ function App({ darkMode, onDarkModeChange }) {
           role="tabpanel"
           aria-labelledby="income-tab"
           tabIndex={0}
-          hidden={visibleManagementTab !== 'income'}
+          hidden={activeManagementTab !== 'income'}
         >
           {isAdmin && (
           <section className="management-panel">
@@ -1913,7 +1996,7 @@ function App({ darkMode, onDarkModeChange }) {
           role="tabpanel"
           aria-labelledby="expense-tab"
           tabIndex={0}
-          hidden={visibleManagementTab !== 'expense'}
+          hidden={activeManagementTab !== 'expense'}
         >
           {isAdmin && (
           <section className="management-panel">
@@ -1943,71 +2026,10 @@ function App({ darkMode, onDarkModeChange }) {
           role="tabpanel"
           aria-labelledby="equipment-tab"
           tabIndex={0}
-          hidden={visibleManagementTab !== 'equipment'}
+          hidden={activeManagementTab !== 'equipment'}
         >
           {renderEquipmentList()}
         </Paper>
-
-        {isAdmin && (
-          <Paper
-            elevation={0}
-            className="management-area inventory-area"
-            id="members-panel"
-            role="tabpanel"
-            aria-labelledby="members-tab"
-            tabIndex={0}
-            hidden={visibleManagementTab !== 'members'}
-          >
-            <section className="management-panel">
-              <Typography component="h3" variant="h6">メンバーを招待</Typography>
-              <Typography component="p" sx={{ mb: 2 }}>
-                招待メールのリンクから参加できます。招待後のログインは確認コード方式です。
-              </Typography>
-              <form className="auth-form" onSubmit={handleInvitationSubmit}>
-                <TextField
-                  id="invite-email"
-                  label="メールアドレス"
-                  type="email"
-                  autoComplete="email"
-                  fullWidth
-                  value={inviteEmail}
-                  onChange={(event) => setInviteEmail(event.target.value)}
-                  required
-                />
-                <FormControl fullWidth>
-                  <InputLabel id="invite-role-label">権限</InputLabel>
-                  <Select
-                    labelId="invite-role-label"
-                    id="invite-role"
-                    value={inviteRole}
-                    label="権限"
-                    onChange={(event) => setInviteRole(event.target.value)}
-                  >
-                    <MenuItem value="member">一般メンバー</MenuItem>
-                    <MenuItem value="admin">管理者</MenuItem>
-                  </Select>
-                </FormControl>
-                <Button
-                  type="submit"
-                  variant="contained"
-                  disabled={isInviting}
-                >
-                  {isInviting ? '招待中...' : '招待メールを送信'}
-                </Button>
-              </form>
-              {inviteError && (
-                <Alert severity="error" role="alert" sx={{ mt: 2 }}>
-                  {inviteError}
-                </Alert>
-              )}
-              {inviteMessage && (
-                <Alert severity="success" role="status" sx={{ mt: 2 }}>
-                  {inviteMessage}
-                </Alert>
-              )}
-            </section>
-          </Paper>
-        )}
 
         {isAnnouncementEditorOpen && isAdmin && (
           <div className="modal-overlay">

@@ -1909,7 +1909,9 @@ function App({ darkMode, onDarkModeChange }) {
           </Dialog>
       )}
 
-      {announcement && (announcement.content || announcement.error || isAdmin) && (
+      {activeManagementTab !== 'game_records' &&
+        announcement &&
+        (announcement.content || announcement.error || isAdmin) && (
         <aside className="announcement" aria-labelledby="announcement-title">
           <div className="announcement-content">
             <h2 id="announcement-title">お知らせ</h2>

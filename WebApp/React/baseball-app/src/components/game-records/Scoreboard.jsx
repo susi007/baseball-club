@@ -5,6 +5,10 @@ import {
   Button,
   Card,
   CardContent,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   Paper,
   Table,
   TableBody,
@@ -27,6 +31,18 @@ const PLAY_TYPES = [
   { value: 'grounder', label: 'ゴロアウト' },
   { value: 'fly', label: 'フライアウト' },
   { value: 'foul', label: 'ファール' },
+]
+
+const HIT_DIRECTIONS = [
+  'レフト',
+  'センター',
+  'ライト',
+  'ファースト',
+  'セカンド',
+  'ショート',
+  'サード',
+  '投手',
+  '捕手',
 ]
 
 function createInitialCount() {
@@ -123,7 +139,9 @@ export default function Scoreboard({ game }) {
   const [lineups, setLineups] = useState({ home: [], away: [] })
   const [batterRecords, setBatterRecords] = useState([])
   const [careerTotals, setCareerTotals] = useState([])
+  const [selectedHitDirection, setSelectedHitDirection] = useState('')
   const [selectedPlayType, setSelectedPlayType] = useState('')
+  const [isPlayRegistrationOpen, setIsPlayRegistrationOpen] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [loadedGameId, setLoadedGameId] = useState(null)
@@ -222,7 +240,7 @@ export default function Scoreboard({ game }) {
     return countToSave
   }
 
-  async function commitPlay(nextCount, playerName = '', result = '', runs = 0) {
+  async function commitPlay(nextCount, playerName = '', result = '', runs = 0, direction = '') {
     try {
       setBusy(true)
       setError('')
@@ -235,6 +253,7 @@ export default function Scoreboard({ game }) {
           p_result: result,
           p_runs: runs,
           p_count: prepareCount(nextCount),
+          p_direction: direction || null,
         })
         if (saveError) throw saveError
         setCurrentCount(data.count)
@@ -250,7 +269,7 @@ export default function Scoreboard({ game }) {
               ...current,
               team,
               player_name: playerName,
-              at_bats: Number(current?.at_bats || 0) + (result === '四球' ? 0 : 1),
+              at_bats: Number(current?.at_bats || 0) + (['四球', 'ファール'].includes(result) ? 0 : 1),
               hits: Number(current?.hits || 0) + (['単打', '二塁打', '三塁打', 'ホームラン'].includes(result) ? 1 : 0),
             },
           ]
@@ -265,15 +284,18 @@ export default function Scoreboard({ game }) {
         setCurrentCount(await saveCount(nextCount))
       }
       setSelectedPlayType('')
+      setSelectedHitDirection('')
+      return true
     } catch (err) {
       console.error('プレイ記録に失敗しました:', err)
       setError(`プレイ記録に失敗しました: ${err.message}`)
+      return false
     } finally {
       setBusy(false)
     }
   }
 
-  function finishPlateAppearance({ outsAdded = 0, runners, runs = 0, result }) {
+  function finishPlateAppearance({ outsAdded = 0, runners, runs = 0, result, direction = '' }) {
     const offense = battingTeam(currentCount)
     const players = getCurrentPlayers()
     if (!lineups[offense].some(
@@ -308,7 +330,7 @@ export default function Scoreboard({ game }) {
       nextCount.outs = outs
     }
 
-    commitPlay(nextCount, players.batter, result, runs)
+    return commitPlay(nextCount, players.batter, result, runs, direction)
   }
 
   function handleBall() {
@@ -338,38 +360,60 @@ export default function Scoreboard({ game }) {
     })
   }
 
-  function handleOut(result = 'アウト') {
-    finishPlateAppearance({ outsAdded: 1, result })
+  function handleOut(result = 'アウト', direction = '') {
+    return finishPlateAppearance({ outsAdded: 1, result, direction })
   }
 
-  function handleFoul() {
-    if (currentCount.strikes < 2) {
-      commitPlay({ ...currentCount, strikes: currentCount.strikes + 1 })
+  function handleFoul(direction) {
+    const offense = battingTeam(currentCount)
+    if (!lineups[offense].some(
+      (lineup) => lineup.batting_order === Number(currentCount[`${offense}_batting_order`])
+    )) {
+      setError('打席結果を記録するには、オーダー表に現在の打者を登録してください。')
+      return false
     }
+
+    const nextCount = currentCount.strikes < 2
+      ? { ...currentCount, strikes: currentCount.strikes + 1 }
+      : currentCount
+    return commitPlay(nextCount, getCurrentPlayers().batter, 'ファール', 0, direction)
   }
 
-  function recordPlay() {
+  async function recordPlay() {
+    if (!selectedHitDirection || !selectedPlayType) return
+
     const players = getCurrentPlayers()
     const { batter } = players
+    let recorded
 
     if (selectedPlayType === 'foul') {
-      handleFoul()
-      return
-    }
-    if (selectedPlayType === 'grounder' || selectedPlayType === 'fly') {
-      handleOut(selectedPlayType === 'grounder' ? 'ゴロ' : 'フライ')
-      return
+      recorded = await handleFoul(selectedHitDirection)
+    } else if (selectedPlayType === 'grounder' || selectedPlayType === 'fly') {
+      recorded = await handleOut(
+        selectedPlayType === 'grounder' ? 'ゴロ' : 'フライ',
+        selectedHitDirection
+      )
+    } else {
+      const bases = { single: 1, double: 2, triple: 3, home_run: 4 }[selectedPlayType]
+      if (!bases) return
+
+      const advanced = advanceRunners(getBaseRunners(currentCount), batter, bases)
+      recorded = await finishPlateAppearance({
+        runners: advanced.runners,
+        runs: advanced.runs,
+        result: PLAY_TYPES.find((play) => play.value === selectedPlayType).label,
+        direction: selectedHitDirection,
+      })
     }
 
-    const bases = { single: 1, double: 2, triple: 3, home_run: 4 }[selectedPlayType]
-    if (!bases) return
+    if (recorded) setIsPlayRegistrationOpen(false)
+  }
 
-    const advanced = advanceRunners(getBaseRunners(currentCount), batter, bases)
-    finishPlateAppearance({
-      runners: advanced.runners,
-      runs: advanced.runs,
-      result: PLAY_TYPES.find((play) => play.value === selectedPlayType).label,
-    })
+  function closePlayRegistration() {
+    if (busy) return
+    setIsPlayRegistrationOpen(false)
+    setSelectedHitDirection('')
+    setSelectedPlayType('')
   }
 
   function resetCount() {
@@ -389,14 +433,18 @@ export default function Scoreboard({ game }) {
 
   return (
     <div>
-      <Typography variant="h5" sx={{ mb: 3 }}>
+      <Typography className="scoreboard-game-title" variant="h5" sx={{ mb: 3 }}>
         {game.home_team} vs {game.away_team}
       </Typography>
 
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {error && !isPlayRegistrationOpen && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
-      <TableContainer component={Paper} sx={{ mb: 3 }}>
-        <Table size="small">
+      <TableContainer
+        className="scoreboard-score-table-container"
+        component={Paper}
+        sx={{ mb: 3 }}
+      >
+        <Table className="scoreboard-score-table" size="small">
           <TableHead>
             <TableRow sx={{ backgroundColor: '#f5f5f5' }}>
               <TableCell>チーム</TableCell>
@@ -439,43 +487,12 @@ export default function Scoreboard({ game }) {
 
       <Card className="scoreboard-live-card" sx={{ mb: 3 }}>
         <CardContent>
-          <Box className="scoreboard-live-heading">
-            <Typography className="scoreboard-inning-badge">
-              {currentCount.inning}回 {currentCount.is_top_inning ? '表' : '裏'}
-            </Typography>
-            <Typography className="scoreboard-matchup">
-              <span>{players.batter}</span>
-              <span className="scoreboard-matchup__vs">VS</span>
-              <span>{players.pitcher}</span>
-            </Typography>
-          </Box>
-
           <Box className="scoreboard-live-layout">
-            <Box className="scoreboard-count-panel" aria-label="現在のカウント">
-              {countIndicators.map((indicator) => (
-                <Box
-                  className="scoreboard-count-row"
-                  key={indicator.key}
-                  role="img"
-                  aria-label={`${indicator.label}: ${indicator.count}`}
-                >
-                  <Box className="scoreboard-lamps">
-                    {Array.from({ length: indicator.lamps }, (_, index) => (
-                      <span
-                        key={index}
-                        className={[
-                          'scoreboard-lamp',
-                          index < indicator.count && `scoreboard-lamp--${indicator.color} scoreboard-lamp--lit`,
-                        ].filter(Boolean).join(' ')}
-                      />
-                    ))}
-                  </Box>
-                </Box>
-              ))}
-            </Box>
-
             <Box className="scoreboard-field-section">
               <Box className="scoreboard-field" role="group" aria-label="野球グラウンド">
+                <Typography className="scoreboard-inning-badge">
+                  {currentCount.inning}回 {currentCount.is_top_inning ? '表' : '裏'}
+                </Typography>
                 <svg
                   className="scoreboard-field__art"
                   viewBox="0 0 650 430"
@@ -523,7 +540,41 @@ export default function Scoreboard({ game }) {
                     </span>
                   )
                 })}
+                <span
+                  className="scoreboard-field-player scoreboard-field-player--pitcher"
+                  aria-label={`投手: ${players.pitcher}`}
+                >
+                  {players.pitcher}
+                </span>
+                <span
+                  className="scoreboard-field-player scoreboard-field-player--batter"
+                  aria-label={`打者: ${players.batter}`}
+                >
+                  {players.batter}
+                </span>
                 <span className="scoreboard-home-plate" aria-label="本塁" />
+                <Box className="scoreboard-count-panel" aria-label="現在のカウント">
+                  {countIndicators.map((indicator) => (
+                    <Box
+                      className="scoreboard-count-row"
+                      key={indicator.key}
+                      role="img"
+                      aria-label={`${indicator.label}: ${indicator.count}`}
+                    >
+                      <Box className="scoreboard-lamps">
+                        {Array.from({ length: indicator.lamps }, (_, index) => (
+                          <span
+                            key={index}
+                            className={[
+                              'scoreboard-lamp',
+                              index < indicator.count && `scoreboard-lamp--${indicator.color} scoreboard-lamp--lit`,
+                            ].filter(Boolean).join(' ')}
+                          />
+                        ))}
+                      </Box>
+                    </Box>
+                  ))}
+                </Box>
               </Box>
             </Box>
           </Box>
@@ -531,36 +582,112 @@ export default function Scoreboard({ game }) {
           <Box className="scoreboard-controls">
             <Button variant="contained" disabled={controlsDisabled} onClick={handleBall}>ボール +</Button>
             <Button variant="contained" color="secondary" disabled={controlsDisabled} onClick={handleStrike}>ストライク +</Button>
+            <Button
+              variant="contained"
+              onClick={() => {
+                setError('')
+                setSelectedHitDirection('')
+                setSelectedPlayType('')
+                setIsPlayRegistrationOpen(true)
+              }}
+              disabled={controlsDisabled}
+            >
+              結果入力
+            </Button>
             <Button variant="contained" color="error" disabled={controlsDisabled} onClick={() => handleOut()}>アウト</Button>
             <Button variant="outlined" disabled={controlsDisabled} onClick={resetCount}>カウントリセット</Button>
           </Box>
         </CardContent>
       </Card>
 
-      <Card sx={{ mb: 3 }}>
-        <CardContent>
-          <Typography variant="h6" sx={{ mb: 2 }}>打席結果</Typography>
-          <ToggleButtonGroup
-            value={selectedPlayType}
-            exclusive
-            onChange={(event, newValue) => setSelectedPlayType(newValue)}
-            fullWidth
-            sx={{ mb: 2, flexWrap: 'wrap' }}
-          >
-            {PLAY_TYPES.map((play) => (
-              <ToggleButton key={play.value} value={play.value}>{play.label}</ToggleButton>
-            ))}
-          </ToggleButtonGroup>
-          <Button
-            variant="contained"
-            fullWidth
-            onClick={recordPlay}
-            disabled={controlsDisabled || !selectedPlayType}
-          >
-            結果を記録
-          </Button>
-        </CardContent>
-      </Card>
+      <Dialog
+        open={isPlayRegistrationOpen}
+        onClose={closePlayRegistration}
+        fullWidth
+        maxWidth="sm"
+      >
+        <form onSubmit={(event) => {
+          event.preventDefault()
+          recordPlay()
+        }}>
+          <DialogTitle>打席結果を登録</DialogTitle>
+          <DialogContent>
+            <Typography sx={{ mb: 2 }}>
+              {currentCount.inning}回{currentCount.is_top_inning ? '表' : '裏'}・打者: {players.batter}
+            </Typography>
+            {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+            {!selectedHitDirection ? (
+              <>
+                <Typography sx={{ mb: 1 }}>最初に打球方向を選択してください。</Typography>
+                <ToggleButtonGroup
+                  value={selectedHitDirection}
+                  exclusive
+                  onChange={(event, newValue) => {
+                    if (newValue) {
+                      setSelectedHitDirection(newValue)
+                      setSelectedPlayType('')
+                    }
+                  }}
+                  fullWidth
+                  aria-label="打球方向"
+                  sx={{
+                    mb: 2,
+                    flexWrap: 'wrap',
+                    '& .MuiToggleButton-root': { flex: '1 1 30%' },
+                  }}
+                >
+                  {HIT_DIRECTIONS.map((direction) => (
+                    <ToggleButton key={direction} value={direction} disabled={controlsDisabled}>
+                      {direction}
+                    </ToggleButton>
+                  ))}
+                </ToggleButtonGroup>
+              </>
+            ) : (
+              <>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
+                  <Typography>打球方向: {selectedHitDirection}</Typography>
+                  <Button
+                    size="small"
+                    disabled={controlsDisabled}
+                    onClick={() => {
+                      setSelectedHitDirection('')
+                      setSelectedPlayType('')
+                    }}
+                  >
+                    方向を変更
+                  </Button>
+                </Box>
+                <Typography sx={{ mb: 1 }}>次に打席結果を選択してください。</Typography>
+                <ToggleButtonGroup
+                  value={selectedPlayType}
+                  exclusive
+                  onChange={(event, newValue) => setSelectedPlayType(newValue)}
+                  fullWidth
+                  aria-label="打席結果"
+                  sx={{ flexWrap: 'wrap' }}
+                >
+                  {PLAY_TYPES.map((play) => (
+                    <ToggleButton key={play.value} value={play.value} disabled={controlsDisabled}>
+                      {play.label}
+                    </ToggleButton>
+                  ))}
+                </ToggleButtonGroup>
+              </>
+            )}
+          </DialogContent>
+          <DialogActions sx={{ px: 3, pb: 2 }}>
+            <Button onClick={closePlayRegistration} disabled={busy}>キャンセル</Button>
+            <Button
+              type="submit"
+              variant="contained"
+              disabled={controlsDisabled || !selectedHitDirection || !selectedPlayType}
+            >
+              結果を記録
+            </Button>
+          </DialogActions>
+        </form>
+      </Dialog>
 
       <Typography variant="h6" sx={{ mb: 2 }}>打者成績</Typography>
       {batterRecords.some((record) => !record.team) && (

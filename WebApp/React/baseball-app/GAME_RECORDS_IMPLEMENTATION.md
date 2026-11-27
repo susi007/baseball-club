@@ -167,9 +167,12 @@ CREATE TABLE batter_records (
   home_runs: integer,-- ホームラン
   rbis: integer,     -- 打点
   strikeouts: integer,
-  errors: integer
+  errors: integer,
+  plate_appearances: text[] -- 打席結果。方向がある場合は「単打（レフト）」形式
 );
 ```
+
+打席結果フォームでは打球方向（レフト、センター、ライト、ファースト、セカンド、ショート、サード、投手、捕手）を先に選択し、その後に結果を選択します。方向は打席履歴に「結果（方向）」形式で保存され、四球や自動記録など方向を伴わない結果は従来どおり方向なしで記録されます。
 
 ### pitcher_statistics（試合ごとの投手成績）
 ```sql

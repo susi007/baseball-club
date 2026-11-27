@@ -1,0 +1,614 @@
+import { useEffect, useState } from 'react'
+import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  CardContent,
+  Paper,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  ToggleButton,
+  ToggleButtonGroup,
+  Typography,
+} from '@mui/material'
+import { supabase } from '../../lib/supabaseClient'
+import { formatBattingAverage, teamBatters } from './batterStats'
+
+const PLAY_TYPES = [
+  { value: 'single', label: '単打' },
+  { value: 'double', label: '二塁打' },
+  { value: 'triple', label: '三塁打' },
+  { value: 'home_run', label: 'ホームラン' },
+  { value: 'grounder', label: 'ゴロアウト' },
+  { value: 'fly', label: 'フライアウト' },
+  { value: 'foul', label: 'ファール' },
+]
+
+function createInitialCount() {
+  return {
+    balls: 0,
+    strikes: 0,
+    outs: 0,
+    inning: 1,
+    is_top_inning: true,
+    batter_name: '',
+    pitcher_name: '',
+    home_batting_order: 1,
+    away_batting_order: 1,
+    first_base_runner: '',
+    second_base_runner: '',
+    third_base_runner: '',
+  }
+}
+
+function battingTeam(count) {
+  return count.is_top_inning ? 'away' : 'home'
+}
+
+function getBaseRunners(count) {
+  return {
+    first: count.first_base_runner || '',
+    second: count.second_base_runner || '',
+    third: count.third_base_runner || '',
+  }
+}
+
+function setBaseRunners(count, runners) {
+  return {
+    ...count,
+    first_base_runner: runners.first,
+    second_base_runner: runners.second,
+    third_base_runner: runners.third,
+  }
+}
+
+function advanceRunners(runners, batterName, bases) {
+  const next = { first: '', second: '', third: '' }
+  let runs = 0
+
+  const runnersOnBases = [
+    [3, runners.third],
+    [2, runners.second],
+    [1, runners.first],
+  ]
+  runnersOnBases.forEach(([base, runner]) => {
+    if (!runner) return
+    const destination = base + bases
+    if (destination > 3) runs += 1
+    else next[['', 'first', 'second', 'third'][destination]] = runner
+  })
+
+  if (bases < 4) next[['', 'first', 'second', 'third'][bases]] = batterName
+  else runs += 1
+
+  return { runners: next, runs }
+}
+
+function advanceWalk(count, batterName) {
+  const runners = getBaseRunners(count)
+  let runs = 0
+
+  if (runners.first) {
+    if (runners.second) {
+      if (runners.third) runs += 1
+      runners.third = runners.second
+    }
+    runners.second = runners.first
+  }
+  runners.first = batterName
+
+  return { runners, runs }
+}
+
+function nextBattingOrder(count, team, lineups) {
+  const orderKey = `${team}_batting_order`
+  const currentOrder = Number(count[orderKey] || 1)
+  const orders = lineups[team]
+    .map((lineup) => lineup.batting_order)
+    .sort((first, second) => first - second)
+
+  if (orders.length === 0) return (currentOrder % 9) + 1
+  const nextOrder = orders.find((order) => order > currentOrder)
+  return nextOrder ?? orders[0]
+}
+
+export default function Scoreboard({ game }) {
+  const [gameScores, setGameScores] = useState([])
+  const [currentCount, setCurrentCount] = useState(createInitialCount)
+  const [lineups, setLineups] = useState({ home: [], away: [] })
+  const [batterRecords, setBatterRecords] = useState([])
+  const [careerTotals, setCareerTotals] = useState([])
+  const [selectedPlayType, setSelectedPlayType] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [loadedGameId, setLoadedGameId] = useState(null)
+
+  useEffect(() => {
+    let active = true
+    Promise.all([
+      supabase
+        .from('game_scores')
+        .select('*')
+        .eq('game_id', game.id)
+        .order('inning', { ascending: true }),
+      supabase.from('batter_records').select('*').eq('game_id', game.id),
+      supabase.rpc('batter_career_totals', { p_game_id: game.id }),
+      supabase
+        .from('game_lineups')
+        .select('team, batting_order, player_name, position')
+        .eq('game_id', game.id)
+        .order('batting_order', { ascending: true }),
+      supabase.from('current_count').select('*').eq('id', 1).maybeSingle(),
+    ])
+      .then(([
+        { data: scoresData, error: scoresError },
+        { data: batterData, error: batterError },
+        { data: careerData, error: careerError },
+        { data: lineupData, error: lineupError },
+        { data: countData, error: countError },
+      ]) => {
+        if (scoresError) throw scoresError
+        if (batterError) throw batterError
+        if (careerError) throw careerError
+        if (lineupError) throw lineupError
+        if (countError) throw countError
+        if (!active) return
+
+        const loadedLineups = { home: [], away: [] }
+        for (const lineup of lineupData || []) {
+          loadedLineups[lineup.team].push(lineup)
+        }
+        const loadedCount = countData?.game_id === game.id
+          ? { ...createInitialCount(), ...countData }
+          : createInitialCount()
+
+        setGameScores(scoresData || [])
+        setBatterRecords(batterData || [])
+        setCareerTotals(careerData || [])
+        setLineups(loadedLineups)
+        setCurrentCount(loadedCount)
+        setLoadedGameId(game.id)
+      })
+      .catch((err) => {
+        console.error('ゲームデータの取得に失敗しました:', err)
+        if (active) setError(`ゲームデータの取得に失敗しました: ${err.message}`)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [game.id])
+
+  function getCurrentPlayers(count = currentCount) {
+    const offense = battingTeam(count)
+    const defense = offense === 'home' ? 'away' : 'home'
+    const batterOrder = Number(count[`${offense}_batting_order`] || 1)
+    const batter = lineups[offense].find(
+      (lineup) => lineup.batting_order === batterOrder
+    )
+    const pitcher = lineups[defense].find((lineup) => lineup.position === '投手')
+
+    return {
+      batter: batter?.player_name || count.batter_name || '打順表未登録',
+      pitcher: pitcher?.player_name || count.pitcher_name || '投手未登録',
+    }
+  }
+
+  function prepareCount(nextCount) {
+    const { batter, pitcher } = getCurrentPlayers(nextCount)
+    return {
+      ...nextCount,
+      batter_name: batter === '打順表未登録' ? '' : batter,
+      pitcher_name: pitcher === '投手未登録' ? '' : pitcher,
+    }
+  }
+
+  async function saveCount(nextCount) {
+    const countToSave = prepareCount(nextCount)
+    const { error: saveError } = await supabase.from('current_count').upsert([
+      {
+        id: 1,
+        game_id: game.id,
+        ...countToSave,
+        updated_at: new Date().toISOString(),
+      },
+    ])
+    if (saveError) throw saveError
+    return countToSave
+  }
+
+  async function commitPlay(nextCount, playerName = '', result = '', runs = 0) {
+    try {
+      setBusy(true)
+      setError('')
+      if (result) {
+        const team = battingTeam(currentCount)
+        const { data, error: saveError } = await supabase.rpc('record_batter_appearance', {
+          p_game_id: game.id,
+          p_team: team,
+          p_player_name: playerName,
+          p_result: result,
+          p_runs: runs,
+          p_count: prepareCount(nextCount),
+        })
+        if (saveError) throw saveError
+        setCurrentCount(data.count)
+        setBatterRecords((previous) => [
+          ...previous.filter((record) => record.team !== team || record.player_name !== playerName),
+          data.record,
+        ])
+        setCareerTotals((previous) => {
+          const current = previous.find((item) => item.team === team && item.player_name === playerName)
+          return [
+            ...previous.filter((item) => item.team !== team || item.player_name !== playerName),
+            {
+              ...current,
+              team,
+              player_name: playerName,
+              at_bats: Number(current?.at_bats || 0) + (result === '四球' ? 0 : 1),
+              hits: Number(current?.hits || 0) + (['単打', '二塁打', '三塁打', 'ホームラン'].includes(result) ? 1 : 0),
+            },
+          ]
+        })
+        if (data.score) {
+          setGameScores((previous) => [
+            ...previous.filter((score) => score.id !== data.score.id),
+            data.score,
+          ])
+        }
+      } else {
+        setCurrentCount(await saveCount(nextCount))
+      }
+      setSelectedPlayType('')
+    } catch (err) {
+      console.error('プレイ記録に失敗しました:', err)
+      setError(`プレイ記録に失敗しました: ${err.message}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function finishPlateAppearance({ outsAdded = 0, runners, runs = 0, result }) {
+    const offense = battingTeam(currentCount)
+    const players = getCurrentPlayers()
+    if (!lineups[offense].some(
+      (lineup) => lineup.batting_order === Number(currentCount[`${offense}_batting_order`])
+    )) {
+      setError('打席結果を記録するには、オーダー表に現在の打者を登録してください。')
+      return
+    }
+    const nextCount = {
+      ...currentCount,
+      balls: 0,
+      strikes: 0,
+      batter_name: '',
+      pitcher_name: '',
+      [`${offense}_batting_order`]: nextBattingOrder(currentCount, offense, lineups),
+    }
+    if (runners) Object.assign(nextCount, setBaseRunners(nextCount, runners))
+
+    const outs = Number(currentCount.outs) + outsAdded
+    if (outs >= 3) {
+      nextCount.outs = 0
+      nextCount.first_base_runner = ''
+      nextCount.second_base_runner = ''
+      nextCount.third_base_runner = ''
+      if (currentCount.is_top_inning) {
+        nextCount.is_top_inning = false
+      } else {
+        nextCount.is_top_inning = true
+        nextCount.inning += 1
+      }
+    } else {
+      nextCount.outs = outs
+    }
+
+    commitPlay(nextCount, players.batter, result, runs)
+  }
+
+  function handleBall() {
+    if (currentCount.balls < 3) {
+      commitPlay({ ...currentCount, balls: currentCount.balls + 1 })
+      return
+    }
+
+    const players = getCurrentPlayers()
+    const walk = advanceWalk(currentCount, players.batter)
+    finishPlateAppearance({
+      runners: walk.runners,
+      runs: walk.runs,
+      result: '四球',
+    })
+  }
+
+  function handleStrike() {
+    if (currentCount.strikes < 2) {
+      commitPlay({ ...currentCount, strikes: currentCount.strikes + 1 })
+      return
+    }
+
+    finishPlateAppearance({
+      outsAdded: 1,
+      result: '三振',
+    })
+  }
+
+  function handleOut(result = 'アウト') {
+    finishPlateAppearance({ outsAdded: 1, result })
+  }
+
+  function handleFoul() {
+    if (currentCount.strikes < 2) {
+      commitPlay({ ...currentCount, strikes: currentCount.strikes + 1 })
+    }
+  }
+
+  function recordPlay() {
+    const players = getCurrentPlayers()
+    const { batter } = players
+
+    if (selectedPlayType === 'foul') {
+      handleFoul()
+      return
+    }
+    if (selectedPlayType === 'grounder' || selectedPlayType === 'fly') {
+      handleOut(selectedPlayType === 'grounder' ? 'ゴロ' : 'フライ')
+      return
+    }
+
+    const bases = { single: 1, double: 2, triple: 3, home_run: 4 }[selectedPlayType]
+    if (!bases) return
+
+    const advanced = advanceRunners(getBaseRunners(currentCount), batter, bases)
+    finishPlateAppearance({
+      runners: advanced.runners,
+      runs: advanced.runs,
+      result: PLAY_TYPES.find((play) => play.value === selectedPlayType).label,
+    })
+  }
+
+  function resetCount() {
+    commitPlay({ ...currentCount, balls: 0, strikes: 0 })
+  }
+
+  const players = getCurrentPlayers()
+  const controlsDisabled = busy || loadedGameId !== game.id
+  const totalScore = (team) => gameScores
+    .filter((score) => score.team === team)
+    .reduce((sum, score) => sum + Number(score.score), 0)
+  const countIndicators = [
+    { key: 'balls', label: 'ボール', count: currentCount.balls, lamps: 3, color: 'green' },
+    { key: 'strikes', label: 'ストライク', count: currentCount.strikes, lamps: 2, color: 'yellow' },
+    { key: 'outs', label: 'アウト', count: currentCount.outs, lamps: 2, color: 'red' },
+  ]
+
+  return (
+    <div>
+      <Typography variant="h5" sx={{ mb: 3 }}>
+        {game.home_team} vs {game.away_team}
+      </Typography>
+
+      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+
+      <TableContainer component={Paper} sx={{ mb: 3 }}>
+        <Table size="small">
+          <TableHead>
+            <TableRow sx={{ backgroundColor: '#f5f5f5' }}>
+              <TableCell>チーム</TableCell>
+              {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((inning) => (
+                <TableCell key={inning} align="center">{inning}</TableCell>
+              ))}
+              <TableCell align="center">計</TableCell>
+              <TableCell align="center">H</TableCell>
+              <TableCell align="center">E</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {['home', 'away'].map((team) => {
+              const teamScores = gameScores.filter((score) => score.team === team)
+              const totalHits = teamScores.reduce((sum, score) => sum + Number(score.hits), 0)
+              const totalErrors = teamScores.reduce((sum, score) => sum + Number(score.errors), 0)
+
+              return (
+                <TableRow key={team}>
+                  <TableCell sx={{ fontWeight: 'bold' }}>
+                    {team === 'home' ? game.home_team : game.away_team}
+                  </TableCell>
+                  {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((inning) => {
+                    const score = teamScores.find((item) => item.inning === inning)
+                    return (
+                      <TableCell key={inning} align="center">
+                        {score?.score ?? '-'}
+                      </TableCell>
+                    )
+                  })}
+                  <TableCell align="center" sx={{ fontWeight: 'bold' }}>{totalScore(team)}</TableCell>
+                  <TableCell align="center">{totalHits}</TableCell>
+                  <TableCell align="center">{totalErrors}</TableCell>
+                </TableRow>
+              )
+            })}
+          </TableBody>
+        </Table>
+      </TableContainer>
+
+      <Card className="scoreboard-live-card" sx={{ mb: 3 }}>
+        <CardContent>
+          <Box className="scoreboard-live-heading">
+            <Typography className="scoreboard-inning-badge">
+              {currentCount.inning}回 {currentCount.is_top_inning ? '表' : '裏'}
+            </Typography>
+            <Typography className="scoreboard-matchup">
+              <span>{players.batter}</span>
+              <span className="scoreboard-matchup__vs">VS</span>
+              <span>{players.pitcher}</span>
+            </Typography>
+          </Box>
+
+          <Box className="scoreboard-live-layout">
+            <Box className="scoreboard-count-panel" aria-label="現在のカウント">
+              {countIndicators.map((indicator) => (
+                <Box
+                  className="scoreboard-count-row"
+                  key={indicator.key}
+                  role="img"
+                  aria-label={`${indicator.label}: ${indicator.count}`}
+                >
+                  <Box className="scoreboard-lamps">
+                    {Array.from({ length: indicator.lamps }, (_, index) => (
+                      <span
+                        key={index}
+                        className={[
+                          'scoreboard-lamp',
+                          index < indicator.count && `scoreboard-lamp--${indicator.color} scoreboard-lamp--lit`,
+                        ].filter(Boolean).join(' ')}
+                      />
+                    ))}
+                  </Box>
+                </Box>
+              ))}
+            </Box>
+
+            <Box className="scoreboard-field-section">
+              <Box className="scoreboard-field" role="group" aria-label="野球グラウンド">
+                <svg
+                  className="scoreboard-field__art"
+                  viewBox="0 0 650 430"
+                  preserveAspectRatio="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    className="scoreboard-field__outfield"
+                    d="M 70.44 155.44 A 360 360 0 0 1 579.56 155.44 L 325 410 Z"
+                  />
+                  <path
+                    className="scoreboard-field__dirt"
+                    d="M 325 400 L 203 278 Q 325 178 447 278 Z"
+                  />
+                  <path
+                    className="scoreboard-field__foul-lines"
+                    d="M 75.4 150.4 L 325 400 L 574.6 150.4"
+                  />
+                  <path
+                    className="scoreboard-field__diamond"
+                    d="M 325 400 L 247.5 322.5 L 325 245 L 402.5 322.5 Z"
+                  />
+                  <circle className="scoreboard-field__mound" cx="325" cy="322.5" r="11" />
+                  <path className="scoreboard-field__mound-mark" d="M 321 322.5 H 329" />
+                  <rect className="scoreboard-field__batter-box" x="299" y="386" width="12" height="23" />
+                  <rect className="scoreboard-field__batter-box" x="339" y="386" width="12" height="23" />
+                </svg>
+                {[
+                  { name: '二塁', key: 'second_base_runner', position: 'second' },
+                  { name: '三塁', key: 'third_base_runner', position: 'third' },
+                  { name: '一塁', key: 'first_base_runner', position: 'first' },
+                ].map((base) => {
+                  const runner = currentCount[base.key]
+                  return (
+                    <span
+                      className={`scoreboard-base scoreboard-base--${base.position}`}
+                      key={base.key}
+                      data-occupied={Boolean(runner)}
+                      aria-label={`${base.name}${runner ? `、走者 ${runner}` : '、走者なし'}`}
+                    >
+                      <span className="scoreboard-base__bag" />
+                      {runner && (
+                        <span className="scoreboard-base__runner">{runner}</span>
+                      )}
+                    </span>
+                  )
+                })}
+                <span className="scoreboard-home-plate" aria-label="本塁" />
+              </Box>
+            </Box>
+          </Box>
+
+          <Box className="scoreboard-controls">
+            <Button variant="contained" disabled={controlsDisabled} onClick={handleBall}>ボール +</Button>
+            <Button variant="contained" color="secondary" disabled={controlsDisabled} onClick={handleStrike}>ストライク +</Button>
+            <Button variant="contained" color="error" disabled={controlsDisabled} onClick={() => handleOut()}>アウト</Button>
+            <Button variant="outlined" disabled={controlsDisabled} onClick={resetCount}>カウントリセット</Button>
+          </Box>
+        </CardContent>
+      </Card>
+
+      <Card sx={{ mb: 3 }}>
+        <CardContent>
+          <Typography variant="h6" sx={{ mb: 2 }}>打席結果</Typography>
+          <ToggleButtonGroup
+            value={selectedPlayType}
+            exclusive
+            onChange={(event, newValue) => setSelectedPlayType(newValue)}
+            fullWidth
+            sx={{ mb: 2, flexWrap: 'wrap' }}
+          >
+            {PLAY_TYPES.map((play) => (
+              <ToggleButton key={play.value} value={play.value}>{play.label}</ToggleButton>
+            ))}
+          </ToggleButtonGroup>
+          <Button
+            variant="contained"
+            fullWidth
+            onClick={recordPlay}
+            disabled={controlsDisabled || !selectedPlayType}
+          >
+            結果を記録
+          </Button>
+        </CardContent>
+      </Card>
+
+      <Typography variant="h6" sx={{ mb: 2 }}>打者成績</Typography>
+      {batterRecords.some((record) => !record.team) && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          過去の成績の一部はチームを特定できないため表示・通算集計に含まれていません。
+        </Alert>
+      )}
+      <Box className="scoreboard-batter-teams">
+        {['away', 'home'].map((team) => {
+          const names = teamBatters(team, lineups[team], batterRecords)
+          return (
+            <Paper className="scoreboard-batter-team" key={team}>
+              <Typography variant="h6" component="h3">
+                {team === 'home' ? game.home_team : game.away_team}
+              </Typography>
+              {names.length === 0 ? (
+                <Typography color="text.secondary">選手が登録されていません。</Typography>
+              ) : (
+                <ul className="scoreboard-batter-list">
+                  {names.map((name) => {
+                    const record = batterRecords.find((item) => item.team === team && item.player_name === name)
+                    const career = careerTotals.find((item) => item.team === team && item.player_name === name)
+                    return (
+                      <li className="scoreboard-batter-item" key={name}>
+                        <div className="scoreboard-batter-summary">
+                          <strong>{name}</strong>
+                          <span>打率: {formatBattingAverage(Number(career?.hits || 0), Number(career?.at_bats || 0))}</span>
+                        </div>
+                        <div className="scoreboard-batter-results">
+                          {record?.previous_results_unavailable && <span>過去の打席結果は未記録{record.plate_appearances?.length > 0 && '、'}</span>}
+                          {record?.plate_appearances?.length > 0
+                            ? record.plate_appearances.join('、')
+                            : !record?.previous_results_unavailable && '打席結果なし'}
+                        </div>
+                        {career?.has_unassigned_records && (
+                          <Typography variant="caption" color="warning.main">
+                            チームを特定できない過去の成績は打率に含まれていません。
+                          </Typography>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </Paper>
+          )
+        })}
+      </Box>
+    </div>
+  )
+}

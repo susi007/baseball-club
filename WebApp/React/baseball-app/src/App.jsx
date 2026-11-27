@@ -10,6 +10,7 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  Drawer,
   FormControl,
   FormControlLabel,
   IconButton,
@@ -24,8 +25,10 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material'
+import MenuIcon from '@mui/icons-material/Menu'
 import './App.css'
 import Auth from './Auth'
+import GameRecords from './GameRecords'
 import { supabase } from './lib/supabaseClient'
 
 const categories = [
@@ -56,7 +59,7 @@ function adjustQuantity(value, amount) {
 
 function getSavedManagementTab() {
   const savedTab = window.sessionStorage.getItem(MANAGEMENT_TAB_KEY)
-  return ['expense', 'equipment'].includes(savedTab) ? savedTab : 'income'
+  return ['expense', 'equipment', 'game_records'].includes(savedTab) ? savedTab : 'income'
 }
 
 function getCachedProfileState() {
@@ -137,6 +140,8 @@ function App({ darkMode, onDarkModeChange }) {
   const [inviteMessage, setInviteMessage] = useState('')
   const [isInviting, setIsInviting] = useState(false)
   const [isInvitationOpen, setIsInvitationOpen] = useState(false)
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false)
+  const [orderEditState, setOrderEditState] = useState({ dirty: false, saving: false })
 
   const isAdmin =
     Boolean(user && adminPermission?.userId === user.id && adminPermission.isAdmin)
@@ -156,6 +161,24 @@ function App({ darkMode, onDarkModeChange }) {
   useEffect(() => {
     window.sessionStorage.setItem(MANAGEMENT_TAB_KEY, activeManagementTab)
   }, [activeManagementTab])
+
+  useEffect(() => {
+    if (!orderEditState.dirty && !orderEditState.saving) return
+    function warnBeforeUnload(event) {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', warnBeforeUnload)
+    return () => window.removeEventListener('beforeunload', warnBeforeUnload)
+  }, [orderEditState])
+
+  function canLeaveOrder() {
+    if (orderEditState.saving) {
+      window.alert('オーダー表の保存または削除が完了するまでお待ちください。')
+      return false
+    }
+    return !orderEditState.dirty || window.confirm('オーダー表に未保存の変更があります。破棄して移動しますか？')
+  }
 
   useEffect(
     () => () => {
@@ -1650,10 +1673,22 @@ function App({ darkMode, onDarkModeChange }) {
     announcementState?.userId === user.id ? announcementState : null
 
   return (
-    <div className="app">
+    <div className={`app${activeManagementTab === 'game_records' ? ' game-records-view' : ''}`}>
       <header className="header">
         <div className="header-brand">
-          <Typography component="h1" variant="h4">支出管理リスト</Typography>
+          <IconButton
+            className="menu-button"
+            size="large"
+            aria-label="メニューを開く"
+            aria-controls="sidebar-menu"
+            aria-expanded={isSidebarOpen}
+            onClick={() => setIsSidebarOpen(true)}
+          >
+            <MenuIcon />
+          </IconButton>
+          <Typography component="h1" variant="h4">
+            {activeManagementTab === 'game_records' ? '試合記録' : '支出管理リスト'}
+          </Typography>
           <FormControlLabel
             className="theme-switch"
             control={
@@ -1734,7 +1769,11 @@ function App({ darkMode, onDarkModeChange }) {
               variant="outlined"
               size="small"
               type="button"
-              onClick={() => supabase.auth.signOut()}
+              onClick={() => {
+                if (canLeaveOrder()) {
+                  supabase.auth.signOut()
+                }
+              }}
             >
               ログアウト
             </Button>
@@ -1756,6 +1795,51 @@ function App({ darkMode, onDarkModeChange }) {
           </div>
         </div>
       </header>
+
+      <Drawer
+        id="sidebar-menu"
+        anchor="left"
+        open={isSidebarOpen}
+        onClose={() => setIsSidebarOpen(false)}
+      >
+        <Paper
+          className="sidebar-menu"
+          role="navigation"
+          aria-label="メインメニュー"
+          sx={{ width: 250, padding: 2 }}
+        >
+          <Typography variant="h6" sx={{ mb: 3, mt: 1 }}>
+            試合記録
+          </Typography>
+          <Button
+            fullWidth
+            variant="contained"
+            onClick={() => {
+              setActiveManagementTab('game_records')
+              setIsSidebarOpen(false)
+            }}
+            sx={{ mb: 2 }}
+          >
+            試合記録へ移動
+          </Button>
+
+          <Typography variant="h6" sx={{ mb: 3, mt: 2 }}>
+            支出管理
+          </Typography>
+          <Button
+            fullWidth
+            variant="contained"
+            onClick={() => {
+              if (!canLeaveOrder()) return
+              setActiveManagementTab('expense')
+              setIsSidebarOpen(false)
+            }}
+            sx={{ mb: 2 }}
+          >
+            支出管理へ移動
+          </Button>
+        </Paper>
+      </Drawer>
 
       {isAdmin && (
           <Dialog
@@ -1854,7 +1938,9 @@ function App({ darkMode, onDarkModeChange }) {
         </aside>
       )}
 
-      <main className="main">
+      <main
+        className={`main${activeManagementTab === 'game_records' ? ' game-records-main' : ''}`}
+      >
         {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
         {adminPermissionError && (
           <Alert severity="error" role="alert" sx={{ mb: 2 }}>
@@ -1862,9 +1948,16 @@ function App({ darkMode, onDarkModeChange }) {
           </Alert>
         )}
 
-        <section
-          className={`summary-section${isSummaryCompact ? ' is-compact' : ''}`}
-        >
+        {activeManagementTab === 'game_records' ? (
+          <GameRecords
+            canLeaveOrder={canLeaveOrder}
+            onUnsavedOrderChange={setOrderEditState}
+          />
+        ) : (
+          <>
+            <section
+              className={`summary-section${isSummaryCompact ? ' is-compact' : ''}`}
+            >
           <Tabs
             className="management-tabs"
             value={activeManagementTab}
@@ -2030,6 +2123,8 @@ function App({ darkMode, onDarkModeChange }) {
         >
           {renderEquipmentList()}
         </Paper>
+        </>
+        )}
 
         {isAnnouncementEditorOpen && isAdmin && (
           <div className="modal-overlay">

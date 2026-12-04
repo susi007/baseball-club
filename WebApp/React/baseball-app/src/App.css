@@ -2771,10 +2771,9 @@ body {
   margin-bottom: 0.5rem;
 }
 
-.sidebar-menu {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
+.sidebar-menu.MuiPaper-root {
+  background-color: var(--dads-surface-light);
+  color: var(--dads-text);
 }
 
 :root[data-theme='dark'] .game-record-list-panel.MuiPaper-root {
@@ -2799,38 +2798,38 @@ body {
   color: #b0becb;
 }
 
-.sidebar-menu .MuiButton-root {
-  justify-content: flex-start;
-  color: #fff;
-  background-color: #1976d2;
-  border-radius: 8px;
-  text-transform: none;
-  font-size: 1rem;
-  font-weight: 600;
-  padding: 0.75rem 1rem;
+.sidebar-menu-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.sidebar-menu .MuiButton-root:hover {
-  background-color: #1565c0;
+.sidebar-menu-list li {
+  border-bottom: 1px solid var(--dads-border-light);
+}
+
+.sidebar-menu-list button {
+  display: block;
+  width: 100%;
+  padding: 0.75rem 1rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sidebar-menu-list button:hover {
   text-decoration: underline;
 }
 
-.sidebar-menu .MuiButton-root:focus-visible {
+.sidebar-menu-list button:focus-visible {
   outline: 3px solid #000;
-  outline-offset: 2px;
+  outline-offset: -3px;
   box-shadow: 0 0 0 5px var(--dads-focus);
-}
-
-.sidebar-menu .MuiTypography-root {
-  color: #1b2533;
-  font-weight: 700;
-  margin-top: 1rem;
-  margin-bottom: 0.5rem;
-}
-
-.sidebar-menu .MuiTypography-h6 {
-  font-size: 1.1rem;
-  line-height: 1.4;
 }
 
 .scoreboard-live-card.MuiCard-root {
@@ -3038,10 +3037,25 @@ body {
   border: 1px solid #fff3c4;
   border-radius: 999px;
   box-shadow: 0 2px 6px rgb(0 0 0 / 25%);
+  cursor: pointer;
   font-size: 0.72rem;
   font-weight: 800;
+  font-family: inherit;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.scoreboard-base__runner:hover {
+  background: #ffd85c;
+}
+
+.scoreboard-base__runner:focus-visible {
+  outline: 3px solid #1976d2;
+  outline-offset: 2px;
+}
+
+.scoreboard-base__runner:disabled {
+  cursor: default;
 }
 
 .scoreboard-field-player {
@@ -3103,6 +3117,17 @@ body {
 
 .scoreboard-batter-team h3 {
   overflow-wrap: anywhere;
+}
+
+.scoreboard-pitcher-summary {
+  margin-top: 0.75rem;
+  padding: 0.65rem 0;
+  border-top: 1px solid #d5e0dc;
+  border-bottom: 1px solid #d5e0dc;
+}
+
+.scoreboard-pitcher-summary h4 {
+  margin: 0 0 0.35rem;
 }
 
 .scoreboard-batter-list {
@@ -3201,5 +3226,9 @@ body {
 
 :root[data-theme='dark'] .scoreboard-live-card.MuiCard-root {
   background: linear-gradient(145deg, #202c26 0%, #17221c 100%);
+  border-color: #3d5948;
+}
+
+:root[data-theme='dark'] .scoreboard-pitcher-summary {
   border-color: #3d5948;
 }

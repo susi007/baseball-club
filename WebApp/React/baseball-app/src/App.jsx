@@ -142,6 +142,7 @@ function App({ darkMode, onDarkModeChange }) {
   const [isInvitationOpen, setIsInvitationOpen] = useState(false)
   const [isSidebarOpen, setIsSidebarOpen] = useState(false)
   const [orderEditState, setOrderEditState] = useState({ dirty: false, saving: false })
+  const [gameRecordScreen, setGameRecordScreen] = useState('list')
 
   const isAdmin =
     Boolean(user && adminPermission?.userId === user.id && adminPermission.isAdmin)
@@ -1674,6 +1675,7 @@ function App({ darkMode, onDarkModeChange }) {
 
   return (
     <div className={`app${activeManagementTab === 'game_records' ? ' game-records-view' : ''}`}>
+      {!(activeManagementTab === 'game_records' && gameRecordScreen === 'recording') && (
       <header className="header">
         <div className="header-brand">
           <IconButton
@@ -1795,6 +1797,7 @@ function App({ darkMode, onDarkModeChange }) {
           </div>
         </div>
       </header>
+      )}
 
       <Drawer
         id="sidebar-menu"
@@ -1808,36 +1811,33 @@ function App({ darkMode, onDarkModeChange }) {
           aria-label="メインメニュー"
           sx={{ width: 250, padding: 2 }}
         >
-          <Typography variant="h6" sx={{ mb: 3, mt: 1 }}>
-            試合記録
-          </Typography>
-          <Button
-            fullWidth
-            variant="contained"
-            onClick={() => {
-              setActiveManagementTab('game_records')
-              setIsSidebarOpen(false)
-            }}
-            sx={{ mb: 2 }}
-          >
-            試合記録へ移動
-          </Button>
-
-          <Typography variant="h6" sx={{ mb: 3, mt: 2 }}>
-            支出管理
-          </Typography>
-          <Button
-            fullWidth
-            variant="contained"
-            onClick={() => {
-              if (!canLeaveOrder()) return
-              setActiveManagementTab('expense')
-              setIsSidebarOpen(false)
-            }}
-            sx={{ mb: 2 }}
-          >
-            支出管理へ移動
-          </Button>
+          <ul className="sidebar-menu-list">
+            <li>
+              <button
+                type="button"
+                aria-current={activeManagementTab === 'game_records' ? 'page' : undefined}
+                onClick={() => {
+                  setActiveManagementTab('game_records')
+                  setIsSidebarOpen(false)
+                }}
+              >
+                試合記録へ移動
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                aria-current={activeManagementTab !== 'game_records' ? 'page' : undefined}
+                onClick={() => {
+                  if (!canLeaveOrder()) return
+                  setActiveManagementTab('expense')
+                  setIsSidebarOpen(false)
+                }}
+              >
+                支出管理へ移動
+              </button>
+            </li>
+          </ul>
         </Paper>
       </Drawer>
 
@@ -1954,6 +1954,8 @@ function App({ darkMode, onDarkModeChange }) {
           <GameRecords
             canLeaveOrder={canLeaveOrder}
             onUnsavedOrderChange={setOrderEditState}
+            screen={gameRecordScreen}
+            setScreen={setGameRecordScreen}
           />
         ) : (
           <>

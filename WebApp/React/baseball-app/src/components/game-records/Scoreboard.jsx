@@ -30,7 +30,14 @@ const PLAY_TYPES = [
   { value: 'home_run', label: 'ホームラン' },
   { value: 'grounder', label: 'ゴロアウト' },
   { value: 'fly', label: 'フライアウト' },
-  { value: 'foul', label: 'ファール' },
+  { value: 'sacrifice_bunt', label: '犠打' },
+  { value: 'error', label: 'エラー' },
+]
+
+const RUNNER_ACTIONS = [
+  { value: 'stolen_base', label: '盗塁' },
+  { value: 'wild_pitch', label: 'WP' },
+  { value: 'passed_ball', label: 'パスボール' },
 ]
 
 const HIT_DIRECTIONS = [
@@ -139,9 +146,16 @@ export default function Scoreboard({ game }) {
   const [lineups, setLineups] = useState({ home: [], away: [] })
   const [batterRecords, setBatterRecords] = useState([])
   const [careerTotals, setCareerTotals] = useState([])
+  const [pitcherStatistics, setPitcherStatistics] = useState([])
   const [selectedHitDirection, setSelectedHitDirection] = useState('')
   const [selectedPlayType, setSelectedPlayType] = useState('')
+  const [sacrificeRunnerBase, setSacrificeRunnerBase] = useState('')
+  const [sacrificeDestination, setSacrificeDestination] = useState('')
+  const [sacrificeOutcome, setSacrificeOutcome] = useState('')
   const [isPlayRegistrationOpen, setIsPlayRegistrationOpen] = useState(false)
+  const [isRunnerActionOpen, setIsRunnerActionOpen] = useState(false)
+  const [selectedRunner, setSelectedRunner] = useState(null)
+  const [selectedRunnerAction, setSelectedRunnerAction] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [loadedGameId, setLoadedGameId] = useState(null)
@@ -160,8 +174,10 @@ export default function Scoreboard({ game }) {
         .from('game_lineups')
         .select('team, batting_order, player_name, position')
         .eq('game_id', game.id)
+        .lte('batting_order', 9)
         .order('batting_order', { ascending: true }),
       supabase.from('current_count').select('*').eq('id', 1).maybeSingle(),
+      supabase.from('pitcher_statistics').select('*').eq('game_id', game.id),
     ])
       .then(([
         { data: scoresData, error: scoresError },
@@ -169,12 +185,14 @@ export default function Scoreboard({ game }) {
         { data: careerData, error: careerError },
         { data: lineupData, error: lineupError },
         { data: countData, error: countError },
+        { data: pitcherData, error: pitcherError },
       ]) => {
         if (scoresError) throw scoresError
         if (batterError) throw batterError
         if (careerError) throw careerError
         if (lineupError) throw lineupError
         if (countError) throw countError
+        if (pitcherError) throw pitcherError
         if (!active) return
 
         const loadedLineups = { home: [], away: [] }
@@ -184,10 +202,18 @@ export default function Scoreboard({ game }) {
         const loadedCount = countData?.game_id === game.id
           ? { ...createInitialCount(), ...countData }
           : createInitialCount()
+        for (const team of ['home', 'away']) {
+          const orderKey = `${team}_batting_order`
+          if (Number(loadedCount[orderKey]) > 9) {
+            loadedCount[orderKey] = loadedLineups[team][0]?.batting_order || 1
+            if (battingTeam(loadedCount) === team) loadedCount.batter_name = ''
+          }
+        }
 
         setGameScores(scoresData || [])
         setBatterRecords(batterData || [])
         setCareerTotals(careerData || [])
+        setPitcherStatistics(pitcherData || [])
         setLineups(loadedLineups)
         setCurrentCount(loadedCount)
         setLoadedGameId(game.id)
@@ -201,6 +227,14 @@ export default function Scoreboard({ game }) {
       active = false
     }
   }, [game.id])
+
+  function updatePitcherStatistics(statistic) {
+    if (!statistic) return
+    setPitcherStatistics((previous) => [
+      ...previous.filter((item) => item.pitcher_name !== statistic.pitcher_name),
+      statistic,
+    ])
+  }
 
   function getCurrentPlayers(count = currentCount) {
     const offense = battingTeam(count)
@@ -226,27 +260,138 @@ export default function Scoreboard({ game }) {
     }
   }
 
-  async function saveCount(nextCount) {
+  async function saveCount(nextCount, pitchThrown, pitcherName) {
     const countToSave = prepareCount(nextCount)
-    const { error: saveError } = await supabase.from('current_count').upsert([
+    const { data, error: saveError } = await supabase.rpc(
+      'save_current_count_with_pitch',
       {
-        id: 1,
-        game_id: game.id,
-        ...countToSave,
-        updated_at: new Date().toISOString(),
-      },
-    ])
+        p_game_id: game.id,
+        p_count: countToSave,
+        p_pitcher_name: pitcherName,
+        p_pitch_thrown: pitchThrown,
+      }
+    )
     if (saveError) throw saveError
-    return countToSave
+    updatePitcherStatistics(data.pitcher_statistics)
+    return data.count
   }
 
-  async function commitPlay(nextCount, playerName = '', result = '', runs = 0, direction = '') {
+  function openRunnerAction(base, runner) {
+    setError('')
+    setSelectedRunner({ ...base, runner })
+    setSelectedRunnerAction('')
+    setIsRunnerActionOpen(true)
+  }
+
+  function closeRunnerAction() {
+    if (busy) return
+    setIsRunnerActionOpen(false)
+    setSelectedRunner(null)
+    setSelectedRunnerAction('')
+    setError('')
+  }
+
+  async function recordRunnerAction(success) {
+    if (!selectedRunner || !selectedRunnerAction) return
+
+    const runners = getBaseRunners(currentCount)
+    if (runners[selectedRunner.position] !== selectedRunner.runner) {
+      setError('走者の状態が変わりました。画面を確認してください。')
+      return
+    }
+
+    const nextRunners = { ...runners }
+    let nextCount = { ...currentCount }
+    if (success) {
+      const nextBase = {
+        first: 'second',
+        second: 'third',
+        third: 'home',
+      }[selectedRunner.position]
+      if (nextBase === 'home') {
+        nextRunners[selectedRunner.position] = ''
+      } else if (nextRunners[nextBase]) {
+        const baseName = nextBase === 'second' ? '二塁' : '三塁'
+        setError(`${baseName}に別の走者がいます。先にその走者を進めてください。`)
+        return
+      } else {
+        nextRunners[nextBase] = selectedRunner.runner
+        nextRunners[selectedRunner.position] = ''
+      }
+    } else {
+      nextRunners[selectedRunner.position] = ''
+      nextCount.outs = Number(currentCount.outs) + 1
+      if (nextCount.outs >= 3) {
+        nextCount = {
+          ...nextCount,
+          outs: 0,
+          balls: 0,
+          strikes: 0,
+          batter_name: '',
+          pitcher_name: '',
+          first_base_runner: '',
+          second_base_runner: '',
+          third_base_runner: '',
+          is_top_inning: !currentCount.is_top_inning,
+          inning: currentCount.is_top_inning
+            ? currentCount.inning
+            : Number(currentCount.inning) + 1,
+        }
+        nextRunners.first = ''
+        nextRunners.second = ''
+        nextRunners.third = ''
+      }
+    }
+
+    const nextCountWithRunners = setBaseRunners(nextCount, nextRunners)
     try {
       setBusy(true)
       setError('')
+      const { data, error: saveError } = await supabase.rpc('record_runner_action', {
+        p_game_id: game.id,
+        p_team: battingTeam(currentCount),
+        p_runner_name: selectedRunner.runner,
+        p_from_base: selectedRunner.position,
+        p_action_type: selectedRunnerAction,
+        p_success: success,
+        p_count: prepareCount(nextCountWithRunners),
+      })
+      if (saveError) throw saveError
+
+      setCurrentCount(data.count)
+      if (data.score) {
+        setGameScores((previous) => [
+          ...previous.filter((score) => score.id !== data.score.id),
+          data.score,
+        ])
+      }
+      setIsRunnerActionOpen(false)
+      setSelectedRunner(null)
+      setSelectedRunnerAction('')
+    } catch (err) {
+      console.error('走者の進塁記録に失敗しました:', err)
+      setError(`走者の進塁記録に失敗しました: ${err.message}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function commitPlay(
+    nextCount,
+    playerName = '',
+    result = '',
+    runs = 0,
+    direction = '',
+    pitchThrown = false,
+    runnerAction = null
+  ) {
+    try {
+      setBusy(true)
+      setError('')
+      const pitcherName = getCurrentPlayers(currentCount).pitcher
       if (result) {
         const team = battingTeam(currentCount)
-        const { data, error: saveError } = await supabase.rpc('record_batter_appearance', {
+        const rpcArgs = {
           p_game_id: game.id,
           p_team: team,
           p_player_name: playerName,
@@ -254,9 +399,18 @@ export default function Scoreboard({ game }) {
           p_runs: runs,
           p_count: prepareCount(nextCount),
           p_direction: direction || null,
-        })
+          p_pitcher_name: pitcherName,
+          p_pitch_thrown: pitchThrown,
+        }
+        const { data, error: saveError } = runnerAction
+          ? await supabase.rpc('record_sacrifice_bunt_with_pitch', {
+              ...rpcArgs,
+              ...runnerAction,
+            })
+          : await supabase.rpc('record_batter_appearance_with_pitch', rpcArgs)
         if (saveError) throw saveError
         setCurrentCount(data.count)
+        updatePitcherStatistics(data.pitcher_statistics)
         setBatterRecords((previous) => [
           ...previous.filter((record) => record.team !== team || record.player_name !== playerName),
           data.record,
@@ -269,19 +423,28 @@ export default function Scoreboard({ game }) {
               ...current,
               team,
               player_name: playerName,
-              at_bats: Number(current?.at_bats || 0) + (['四球', 'ファール'].includes(result) ? 0 : 1),
+              at_bats: Number(current?.at_bats || 0) +
+                (
+                  result === '四球' ||
+                  (result === '犠打' && runnerAction?.p_success)
+                    ? 0
+                    : 1
+                ),
               hits: Number(current?.hits || 0) + (['単打', '二塁打', '三塁打', 'ホームラン'].includes(result) ? 1 : 0),
             },
           ]
         })
-        if (data.score) {
+        const scoreUpdates = [data.score, data.error_score].filter(Boolean)
+        if (scoreUpdates.length > 0) {
           setGameScores((previous) => [
-            ...previous.filter((score) => score.id !== data.score.id),
-            data.score,
+            ...previous.filter(
+              (score) => !scoreUpdates.some((updated) => updated.id === score.id)
+            ),
+            ...scoreUpdates,
           ])
         }
       } else {
-        setCurrentCount(await saveCount(nextCount))
+        setCurrentCount(await saveCount(nextCount, pitchThrown, pitcherName))
       }
       setSelectedPlayType('')
       setSelectedHitDirection('')
@@ -295,7 +458,15 @@ export default function Scoreboard({ game }) {
     }
   }
 
-  function finishPlateAppearance({ outsAdded = 0, runners, runs = 0, result, direction = '' }) {
+  function finishPlateAppearance({
+    outsAdded = 0,
+    runners,
+    runs = 0,
+    result,
+    direction = '',
+    pitchThrown = false,
+    runnerAction = null,
+  }) {
     const offense = battingTeam(currentCount)
     const players = getCurrentPlayers()
     if (!lineups[offense].some(
@@ -330,12 +501,20 @@ export default function Scoreboard({ game }) {
       nextCount.outs = outs
     }
 
-    return commitPlay(nextCount, players.batter, result, runs, direction)
+    return commitPlay(
+      nextCount,
+      players.batter,
+      result,
+      runs,
+      direction,
+      pitchThrown,
+      runnerAction
+    )
   }
 
   function handleBall() {
     if (currentCount.balls < 3) {
-      commitPlay({ ...currentCount, balls: currentCount.balls + 1 })
+      commitPlay({ ...currentCount, balls: currentCount.balls + 1 }, '', '', 0, '', true)
       return
     }
 
@@ -345,38 +524,25 @@ export default function Scoreboard({ game }) {
       runners: walk.runners,
       runs: walk.runs,
       result: '四球',
+      pitchThrown: true,
     })
   }
 
   function handleStrike() {
     if (currentCount.strikes < 2) {
-      commitPlay({ ...currentCount, strikes: currentCount.strikes + 1 })
+      commitPlay({ ...currentCount, strikes: currentCount.strikes + 1 }, '', '', 0, '', true)
       return
     }
 
     finishPlateAppearance({
       outsAdded: 1,
       result: '三振',
+      pitchThrown: true,
     })
   }
 
-  function handleOut(result = 'アウト', direction = '') {
-    return finishPlateAppearance({ outsAdded: 1, result, direction })
-  }
-
-  function handleFoul(direction) {
-    const offense = battingTeam(currentCount)
-    if (!lineups[offense].some(
-      (lineup) => lineup.batting_order === Number(currentCount[`${offense}_batting_order`])
-    )) {
-      setError('打席結果を記録するには、オーダー表に現在の打者を登録してください。')
-      return false
-    }
-
-    const nextCount = currentCount.strikes < 2
-      ? { ...currentCount, strikes: currentCount.strikes + 1 }
-      : currentCount
-    return commitPlay(nextCount, getCurrentPlayers().batter, 'ファール', 0, direction)
+  function handleOut(result = 'アウト', direction = '', pitchThrown = true) {
+    return finishPlateAppearance({ outsAdded: 1, result, direction, pitchThrown })
   }
 
   async function recordPlay() {
@@ -386,15 +552,61 @@ export default function Scoreboard({ game }) {
     const { batter } = players
     let recorded
 
-    if (selectedPlayType === 'foul') {
-      recorded = await handleFoul(selectedHitDirection)
+    if (selectedPlayType === 'sacrifice_bunt') {
+      const sacrificeRunners = [
+        { value: 'first', runner: currentCount.first_base_runner },
+        { value: 'second', runner: currentCount.second_base_runner },
+        { value: 'third', runner: currentCount.third_base_runner },
+      ]
+      const runner = sacrificeRunners.find(
+        (item) => item.value === sacrificeRunnerBase && item.runner
+      )
+      if (!runner || !sacrificeDestination || !sacrificeOutcome) return
+
+      const runners = getBaseRunners(currentCount)
+      let runs = 0
+      if (sacrificeOutcome === 'success') {
+        if (sacrificeDestination === 'home') {
+          runners[runner.value] = ''
+          runs = Number(currentCount.outs) < 2 ? 1 : 0
+        } else {
+          if (runners[sacrificeDestination]) {
+            setError('進塁先に別の走者がいます。走者の状態を確認してください。')
+            return
+          }
+          runners[sacrificeDestination] = runner.runner
+          runners[runner.value] = ''
+        }
+      }
+
+      recorded = await finishPlateAppearance({
+        outsAdded: 1,
+        runners,
+        runs,
+        result: '犠打',
+        direction: selectedHitDirection,
+        pitchThrown: true,
+        runnerAction: {
+          p_runner_name: runner.runner,
+          p_from_base: runner.value,
+          p_to_base: sacrificeDestination,
+          p_success: sacrificeOutcome === 'success',
+        },
+      })
     } else if (selectedPlayType === 'grounder' || selectedPlayType === 'fly') {
       recorded = await handleOut(
         selectedPlayType === 'grounder' ? 'ゴロ' : 'フライ',
-        selectedHitDirection
+        selectedHitDirection,
+        true
       )
     } else {
-      const bases = { single: 1, double: 2, triple: 3, home_run: 4 }[selectedPlayType]
+      const bases = {
+        single: 1,
+        double: 2,
+        triple: 3,
+        home_run: 4,
+        error: 1,
+      }[selectedPlayType]
       if (!bases) return
 
       const advanced = advanceRunners(getBaseRunners(currentCount), batter, bases)
@@ -403,6 +615,7 @@ export default function Scoreboard({ game }) {
         runs: advanced.runs,
         result: PLAY_TYPES.find((play) => play.value === selectedPlayType).label,
         direction: selectedHitDirection,
+        pitchThrown: true,
       })
     }
 
@@ -414,6 +627,9 @@ export default function Scoreboard({ game }) {
     setIsPlayRegistrationOpen(false)
     setSelectedHitDirection('')
     setSelectedPlayType('')
+    setSacrificeRunnerBase('')
+    setSacrificeDestination('')
+    setSacrificeOutcome('')
   }
 
   function resetCount() {
@@ -430,6 +646,35 @@ export default function Scoreboard({ game }) {
     { key: 'strikes', label: 'ストライク', count: currentCount.strikes, lamps: 2, color: 'yellow' },
     { key: 'outs', label: 'アウト', count: currentCount.outs, lamps: 2, color: 'red' },
   ]
+  const baseRunners = getBaseRunners(currentCount)
+  const sacrificeRunners = [
+    { value: 'first', label: '一塁', runner: baseRunners.first },
+    { value: 'second', label: '二塁', runner: baseRunners.second },
+    { value: 'third', label: '三塁', runner: baseRunners.third },
+  ].filter((runner) => runner.runner)
+  const selectedSacrificeRunner = sacrificeRunners.find(
+    (runner) => runner.value === sacrificeRunnerBase
+  )
+  const baseOrder = { first: 1, second: 2, third: 3, home: 4 }
+  const basesAhead = {
+    first: ['second', 'third'],
+    second: ['third'],
+    third: [],
+  }
+  const sacrificeDestinations = [
+    { value: 'second', label: '二塁' },
+    { value: 'third', label: '三塁' },
+    { value: 'home', label: '本塁' },
+  ].filter((destination) => (
+    selectedSacrificeRunner &&
+    baseOrder[destination.value] > baseOrder[selectedSacrificeRunner.value] &&
+    basesAhead[selectedSacrificeRunner.value]
+      .filter((base) => baseOrder[base] <= baseOrder[destination.value])
+      .every((base) => !baseRunners[base])
+  ))
+  const sacrificeInputIncomplete = selectedPlayType === 'sacrifice_bunt' && (
+    !selectedSacrificeRunner || !sacrificeDestination || !sacrificeOutcome
+  )
 
   return (
     <div>
@@ -437,7 +682,9 @@ export default function Scoreboard({ game }) {
         {game.home_team} vs {game.away_team}
       </Typography>
 
-      {error && !isPlayRegistrationOpen && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {error && !isPlayRegistrationOpen && !isRunnerActionOpen && (
+        <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>
+      )}
 
       <TableContainer
         className="scoreboard-score-table-container"
@@ -535,7 +782,15 @@ export default function Scoreboard({ game }) {
                     >
                       <span className="scoreboard-base__bag" />
                       {runner && (
-                        <span className="scoreboard-base__runner">{runner}</span>
+                        <button
+                          className="scoreboard-base__runner"
+                          type="button"
+                          disabled={controlsDisabled}
+                          aria-label={`${base.name}走者 ${runner} の進塁操作`}
+                          onClick={() => openRunnerAction(base, runner)}
+                        >
+                          {runner}
+                        </button>
                       )}
                     </span>
                   )
@@ -588,6 +843,9 @@ export default function Scoreboard({ game }) {
                 setError('')
                 setSelectedHitDirection('')
                 setSelectedPlayType('')
+                setSacrificeRunnerBase('')
+                setSacrificeDestination('')
+                setSacrificeOutcome('')
                 setIsPlayRegistrationOpen(true)
               }}
               disabled={controlsDisabled}
@@ -626,6 +884,9 @@ export default function Scoreboard({ game }) {
                     if (newValue) {
                       setSelectedHitDirection(newValue)
                       setSelectedPlayType('')
+                      setSacrificeRunnerBase('')
+                      setSacrificeDestination('')
+                      setSacrificeOutcome('')
                     }
                   }}
                   fullWidth
@@ -653,6 +914,9 @@ export default function Scoreboard({ game }) {
                     onClick={() => {
                       setSelectedHitDirection('')
                       setSelectedPlayType('')
+                      setSacrificeRunnerBase('')
+                      setSacrificeDestination('')
+                      setSacrificeOutcome('')
                     }}
                   >
                     方向を変更
@@ -662,7 +926,12 @@ export default function Scoreboard({ game }) {
                 <ToggleButtonGroup
                   value={selectedPlayType}
                   exclusive
-                  onChange={(event, newValue) => setSelectedPlayType(newValue)}
+                  onChange={(event, newValue) => {
+                    setSelectedPlayType(newValue || '')
+                    setSacrificeRunnerBase('')
+                    setSacrificeDestination('')
+                    setSacrificeOutcome('')
+                  }}
                   fullWidth
                   aria-label="打席結果"
                   sx={{ flexWrap: 'wrap' }}
@@ -673,6 +942,79 @@ export default function Scoreboard({ game }) {
                     </ToggleButton>
                   ))}
                 </ToggleButtonGroup>
+                {selectedPlayType === 'sacrifice_bunt' && (
+                  <Box sx={{ mt: 2 }}>
+                    <Typography sx={{ mb: 1 }}>進塁する走者を選択してください。</Typography>
+                    {sacrificeRunners.length === 0 ? (
+                      <Alert severity="info" sx={{ mb: 2 }}>
+                        犠打を記録するには塁上に走者が必要です。
+                      </Alert>
+                    ) : (
+                      <>
+                        <ToggleButtonGroup
+                          value={sacrificeRunnerBase}
+                          exclusive
+                          onChange={(event, newValue) => {
+                            if (newValue) setSacrificeRunnerBase(newValue)
+                            setSacrificeDestination('')
+                            setSacrificeOutcome('')
+                          }}
+                          fullWidth
+                          aria-label="犠打で進塁する走者"
+                          sx={{
+                            mb: 2,
+                            flexWrap: 'wrap',
+                            '& .MuiToggleButton-root': { flex: '1 1 30%' },
+                          }}
+                        >
+                          {sacrificeRunners.map((runner) => (
+                            <ToggleButton key={runner.value} value={runner.value}>
+                              {runner.label}: {runner.runner}
+                            </ToggleButton>
+                          ))}
+                        </ToggleButtonGroup>
+                        <Typography sx={{ mb: 1 }}>進塁先を選択してください。</Typography>
+                        <ToggleButtonGroup
+                          value={sacrificeDestination}
+                          exclusive
+                          onChange={(event, newValue) => {
+                            if (newValue) setSacrificeDestination(newValue)
+                            setSacrificeOutcome('')
+                          }}
+                          fullWidth
+                          aria-label="犠打の進塁先"
+                          sx={{
+                            mb: 2,
+                            flexWrap: 'wrap',
+                            '& .MuiToggleButton-root': { flex: '1 1 30%' },
+                          }}
+                        >
+                          {sacrificeDestinations.map((destination) => (
+                            <ToggleButton key={destination.value} value={destination.value}>
+                              {destination.label}
+                            </ToggleButton>
+                          ))}
+                        </ToggleButtonGroup>
+                        <Typography sx={{ mb: 1 }}>結果を選択してください。</Typography>
+                        <ToggleButtonGroup
+                          value={sacrificeOutcome}
+                          exclusive
+                          onChange={(event, newValue) => {
+                            if (newValue) setSacrificeOutcome(newValue)
+                          }}
+                          fullWidth
+                          aria-label="犠打の成否"
+                        >
+                          <ToggleButton value="success">成功</ToggleButton>
+                          <ToggleButton value="failure">失敗</ToggleButton>
+                        </ToggleButtonGroup>
+                        <Typography variant="caption" color="text.secondary">
+                          失敗時は走者は元の塁に残り、打者アウトを記録します。
+                        </Typography>
+                      </>
+                    )}
+                  </Box>
+                )}
               </>
             )}
           </DialogContent>
@@ -681,15 +1023,69 @@ export default function Scoreboard({ game }) {
             <Button
               type="submit"
               variant="contained"
-              disabled={controlsDisabled || !selectedHitDirection || !selectedPlayType}
+              disabled={
+                controlsDisabled ||
+                !selectedHitDirection ||
+                !selectedPlayType ||
+                sacrificeInputIncomplete
+              }
             >
-              結果を記録
+              {selectedPlayType === 'sacrifice_bunt' ? '犠打を記録' : '結果を記録'}
             </Button>
           </DialogActions>
         </form>
       </Dialog>
 
-      <Typography variant="h6" sx={{ mb: 2 }}>打者成績</Typography>
+      <Dialog
+        open={isRunnerActionOpen}
+        onClose={closeRunnerAction}
+        fullWidth
+        maxWidth="xs"
+      >
+        <DialogTitle>{selectedRunner?.runner || '走者'}の進塁</DialogTitle>
+        <DialogContent>
+          {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+          <Typography sx={{ mb: 1 }}>プレイを選択してください。</Typography>
+          <ToggleButtonGroup
+            value={selectedRunnerAction}
+            exclusive
+            onChange={(event, newValue) => {
+              if (newValue) setSelectedRunnerAction(newValue)
+            }}
+            fullWidth
+            aria-label="走者のプレイ"
+            sx={{
+              flexWrap: 'wrap',
+              '& .MuiToggleButton-root': { flex: '1 1 30%' },
+            }}
+          >
+            {RUNNER_ACTIONS.map((action) => (
+              <ToggleButton key={action.value} value={action.value} disabled={busy}>
+                {action.label}
+              </ToggleButton>
+            ))}
+          </ToggleButtonGroup>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={closeRunnerAction} disabled={busy}>キャンセル</Button>
+          <Button
+            color="error"
+            disabled={!selectedRunnerAction || busy}
+            onClick={() => recordRunnerAction(false)}
+          >
+            失敗
+          </Button>
+          <Button
+            variant="contained"
+            disabled={!selectedRunnerAction || busy}
+            onClick={() => recordRunnerAction(true)}
+          >
+            成功
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Typography variant="h6" sx={{ mb: 2 }}>成績</Typography>
       {batterRecords.some((record) => !record.team) && (
         <Alert severity="warning" sx={{ mb: 2 }}>
           過去の成績の一部はチームを特定できないため表示・通算集計に含まれていません。
@@ -698,11 +1094,30 @@ export default function Scoreboard({ game }) {
       <Box className="scoreboard-batter-teams">
         {['away', 'home'].map((team) => {
           const names = teamBatters(team, lineups[team], batterRecords)
+          const pitcher = lineups[team].find((lineup) => lineup.position === '投手')
+          const pitcherStat = pitcherStatistics.find(
+            (item) => item.pitcher_name === pitcher?.player_name
+          )
+          const inningsPitched = Number(pitcherStat?.innings_pitched || 0)
+          const earnedRuns = Number(pitcherStat?.earned_runs || 0)
+          const earnedRunAverage = inningsPitched > 0
+            ? ((earnedRuns / inningsPitched) * 9).toFixed(2)
+            : '---'
           return (
             <Paper className="scoreboard-batter-team" key={team}>
               <Typography variant="h6" component="h3">
                 {team === 'home' ? game.home_team : game.away_team}
               </Typography>
+              <Box className="scoreboard-pitcher-summary">
+                <Typography variant="subtitle2" component="h4">
+                  投手成績
+                </Typography>
+                <div className="scoreboard-batter-summary">
+                  <strong>{pitcher?.player_name || '投手未登録'}</strong>
+                  <span>投球数: {Number(pitcherStat?.total_pitches || 0)}球</span>
+                  <span>防御率: {earnedRunAverage}</span>
+                </div>
+              </Box>
               {names.length === 0 ? (
                 <Typography color="text.secondary">選手が登録されていません。</Typography>
               ) : (

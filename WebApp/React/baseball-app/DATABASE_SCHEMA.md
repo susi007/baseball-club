@@ -573,6 +573,7 @@ GRANT EXECUTE ON FUNCTION public.is_club_admin() TO authenticated;
 | `home_score` | `integer` | ホームチームの得点（0 以上） |
 | `away_score` | `integer` | アウェイチームの得点（0 以上） |
 | `status` | `varchar(20)` | 試合ステータス（`planning`, `in_progress`, `completed`, `cancelled`） |
+| `play_started` | `boolean` | 記録開始済み、または開始状態を判定できない既存試合 |
 | `created_at` | `timestamp with time zone` | 作成日時 |
 | `created_by` | `uuid` | 作成者 ID（auth.users への外部キー） |
 | `updated_at` | `timestamp with time zone` | 更新日時 |
@@ -610,10 +611,11 @@ GRANT EXECUTE ON FUNCTION public.is_club_admin() TO authenticated;
 | `id` | `bigint` | 主キー |
 | `game_id` | `bigint` | 試合 ID |
 | `team` | `varchar(10)` | チーム（`home` または `away`） |
-| `batting_order` | `integer` | 打順（1-9 等） |
+| `batting_order` | `integer` | スタメンの打順（1〜9）、またはベンチの識別順（10 以降） |
 | `player_name` | `varchar(100)` | 選手名（1 文字以上） |
 | `position` | `varchar(50)` | ポジション（投手、捕手等） |
 | `is_active` | `boolean` | アクティブ状態（true = プレー中、false = ベンチ） |
+| `memo` | `text` | この試合のオーダーに付けるメモ |
 
 **制約**:
 - `(game_id, team, batting_order)` ユニーク
@@ -622,9 +624,9 @@ GRANT EXECUTE ON FUNCTION public.is_club_admin() TO authenticated;
 
 ### 名前付きオーダーセット
 
-`lineup_sets` は共有セットの一意な名前と作成者を保存し、`lineup_set_players` はセットごとの1〜9番の選手名・ポジションを保存する。認証済み部員が参照・作成できる。
+`lineup_sets` は共有セットの一意な名前と作成者を保存し、`lineup_set_players` はスタメンとベンチの選手名・ポジションを保存する。認証済み部員が参照・作成できる。
 
-`save_named_lineup` は試合のオーダーと名前付きセットを同一トランザクションで保存する。`apply_lineup_set` は対象チームの1〜9番をセットに置き換え、セットにない打順を削除する。削除された打順の交代履歴は外部キーにより削除される。10番以降はセットに含まれず、適用時にも変更されない。
+`save_named_lineup_with_overwrite` は試合のオーダーと名前付きセットを同一トランザクションで保存する。認証済み部員は既存セットを上書きでき、`revision` によって競合を検出する。メモは試合のオーダーのみに保存する。`apply_lineup_set_with_bench` は対象チームのスタメンとベンチをセットに置き換え、同じ位置の選手が変わった場合はメモを消去し、セットにない選手を削除する。削除された選手の交代履歴は外部キーにより削除される。以前のスタメンのみのセットを適用すると、既存ベンチも削除される。
 
 ---
 
@@ -728,6 +730,25 @@ GRANT EXECUTE ON FUNCTION public.is_club_admin() TO authenticated;
 | `updated_at` | `timestamp with time zone` | 更新日時 |
 
 **用途**: UI でリアルタイム表示するためのキャッシュ
+
+---
+
+### 17. **runner_actions** - 走者の進塁記録
+**目的**: 盗塁、ワイルドピッチ、パスボール、犠打による走者の進塁と成否を記録
+
+| カラム | 型 | 説明 |
+|--------|-----|------|
+| `id` | `bigint` | 主キー |
+| `game_id` | `bigint` | 試合 ID |
+| `inning` | `integer` | 記録時のイニング |
+| `is_top_inning` | `boolean` | 表/裏 |
+| `team` | `varchar(10)` | 攻撃チーム |
+| `runner_name` | `varchar(100)` | 走者名 |
+| `from_base` | `varchar(10)` | 進塁前の塁 |
+| `to_base` | `varchar(10)` | 進塁先の塁（犠打記録で使用） |
+| `action_type` | `varchar(20)` | 盗塁、WP、パスボール、犠打 |
+| `success` | `boolean` | 成功/失敗 |
+| `created_at` | `timestamp with time zone` | 記録日時 |
 
 ---
 

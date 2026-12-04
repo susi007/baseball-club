@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   Alert,
   Box,
@@ -12,7 +12,6 @@ import {
 } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
-import EditIcon from '@mui/icons-material/Edit'
 import DeleteIcon from '@mui/icons-material/Delete'
 import { supabase } from './lib/supabaseClient'
 import Scoreboard from './components/game-records/Scoreboard'
@@ -34,18 +33,24 @@ function TabPanel(props) {
   )
 }
 
-export default function GameRecords({ canLeaveOrder, onUnsavedOrderChange }) {
+export default function GameRecords({ canLeaveOrder, onUnsavedOrderChange, screen, setScreen }) {
   const [games, setGames] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [selectedGameId, setSelectedGameId] = useState(null)
   const [gameTab, setGameTab] = useState(0)
-  const [screen, setScreen] = useState('list')
   const [gameForm, setGameForm] = useState({
     game_date: new Date().toISOString().split('T')[0],
     home_team: '',
     away_team: '',
   })
+  const updateGame = useCallback((updatedGame) => {
+    setGames((previous) => previous.map((game) =>
+      game.id === updatedGame.id ? updatedGame : game
+    ))
+  }, [])
+
+  useEffect(() => () => setScreen('list'), [setScreen])
 
   // ゲーム一覧を取得
   useEffect(() => {
@@ -211,13 +216,6 @@ export default function GameRecords({ canLeaveOrder, onUnsavedOrderChange }) {
                   <div className="game-record-actions">
                     <IconButton
                       size="small"
-                      aria-label={`${game.home_team} 対 ${game.away_team}を編集`}
-                      onClick={() => openGameRecord(game.id)}
-                    >
-                      <EditIcon fontSize="small" />
-                    </IconButton>
-                    <IconButton
-                      size="small"
                       aria-label={`${game.home_team} 対 ${game.away_team}を削除`}
                       onClick={() => deleteGame(game.id)}
                     >
@@ -328,7 +326,11 @@ export default function GameRecords({ canLeaveOrder, onUnsavedOrderChange }) {
             )}
             {gameTab === 1 && (
               <TabPanel value={gameTab} index={1}>
-                <OrderSheet game={selectedGame} onUnsavedChange={onUnsavedOrderChange} />
+                <OrderSheet
+                  game={selectedGame}
+                  onUnsavedChange={onUnsavedOrderChange}
+                  onGameUpdated={updateGame}
+                />
               </TabPanel>
             )}
           </div>

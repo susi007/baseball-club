@@ -711,6 +711,20 @@ GRANT EXECUTE ON FUNCTION public.is_club_admin() TO authenticated;
 **制約**:
 - `(game_id, player_name)` ユニーク
 
+### 15-1. **batter_inning_records** - イニング別打席結果
+**目的**: 試合ごとに、打者の打席結果をイニング単位で記録・表示
+
+| カラム | 型 | 説明 |
+|--------|-----|------|
+| `id` | `bigint` | 主キー（打席結果の記録順） |
+| `game_id` | `bigint` | 試合 ID |
+| `team` | `text` | チーム区分（`home` / `away`） |
+| `player_name` | `varchar(100)` | 打者名 |
+| `inning` | `integer` | 打席時のイニング |
+| `result` | `text` | 打席結果（打球方向を含む場合あり） |
+
+打席結果の登録時に `batter_records.plate_appearances` への追記をトリガーとして保存します。機能追加前の打席記録にはイニング情報がないため、遡及登録されません。
+
 ---
 
 ### 16. **current_count** - 現在のカウント状況

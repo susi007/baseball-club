@@ -14,3 +14,34 @@ export function teamBatters(team, lineups, records) {
     })
     .map((player) => player.player_name)
 }
+
+export function groupInningAppearances(appearances) {
+  const grouped = new Map()
+
+  for (const appearance of appearances) {
+    if (!appearance.team || !appearance.player_name || !appearance.inning) continue
+
+    if (!grouped.has(appearance.team)) grouped.set(appearance.team, new Map())
+    const teamRecords = grouped.get(appearance.team)
+    if (!teamRecords.has(appearance.player_name)) {
+      teamRecords.set(appearance.player_name, new Map())
+    }
+    const batterRecords = teamRecords.get(appearance.player_name)
+    const inning = Number(appearance.inning)
+    if (!batterRecords.has(inning)) batterRecords.set(inning, [])
+    batterRecords.get(inning).push(appearance.result)
+  }
+
+  return grouped
+}
+
+export function plateAppearanceCategory(result) {
+  if (result.startsWith('犠打')) return 'sacrifice'
+  if (['単打', '二塁打', '三塁打', 'ホームラン'].some((hit) => result.startsWith(hit))) {
+    return 'hit'
+  }
+  if (['ゴロ', 'フライ', 'アウト', '三振'].some((out) => result.startsWith(out))) {
+    return 'out'
+  }
+  return ''
+}

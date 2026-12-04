@@ -2690,6 +2690,28 @@ body {
   overflow: auto;
 }
 
+.inning-stats-result {
+  display: inline-block;
+  margin: 0.1rem;
+  padding: 0.1rem 0.3rem;
+  border-radius: 0.25rem;
+}
+
+.inning-stats-result--hit {
+  background-color: #e3f2fd;
+  color: #0d47a1;
+}
+
+.inning-stats-result--out {
+  background-color: #ffebee;
+  color: #b71c1c;
+}
+
+.inning-stats-result--sacrifice {
+  background-color: #fff9c4;
+  color: #795548;
+}
+
 .game-record-list {
   margin: 0;
   padding: 0;

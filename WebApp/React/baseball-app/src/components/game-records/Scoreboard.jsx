@@ -22,6 +22,7 @@ import {
 } from '@mui/material'
 import { supabase } from '../../lib/supabaseClient'
 import { formatBattingAverage, teamBatters } from './batterStats'
+import { inningScoreDisplayValue } from './scoreboardStats'
 
 const PLAY_TYPES = [
   { value: 'single', label: '単打' },
@@ -140,7 +141,7 @@ function nextBattingOrder(count, team, lineups) {
   return nextOrder ?? orders[0]
 }
 
-export default function Scoreboard({ game }) {
+export default function Scoreboard({ game, onGameUpdated }) {
   const [gameScores, setGameScores] = useState([])
   const [currentCount, setCurrentCount] = useState(createInitialCount)
   const [lineups, setLineups] = useState({ home: [], away: [] })
@@ -234,6 +235,25 @@ export default function Scoreboard({ game }) {
       ...previous.filter((item) => item.pitcher_name !== statistic.pitcher_name),
       statistic,
     ])
+  }
+
+  function updateGameScores(scoreUpdates) {
+    const updatedScores = [
+      ...gameScores.filter(
+        (score) => !scoreUpdates.some((updated) => updated.id === score.id)
+      ),
+      ...scoreUpdates,
+    ]
+    setGameScores(updatedScores)
+    onGameUpdated?.({
+      ...game,
+      home_score: updatedScores
+        .filter((score) => score.team === 'home')
+        .reduce((sum, score) => sum + Number(score.score), 0),
+      away_score: updatedScores
+        .filter((score) => score.team === 'away')
+        .reduce((sum, score) => sum + Number(score.score), 0),
+    })
   }
 
   function getCurrentPlayers(count = currentCount) {
@@ -360,10 +380,7 @@ export default function Scoreboard({ game }) {
 
       setCurrentCount(data.count)
       if (data.score) {
-        setGameScores((previous) => [
-          ...previous.filter((score) => score.id !== data.score.id),
-          data.score,
-        ])
+        updateGameScores([data.score])
       }
       setIsRunnerActionOpen(false)
       setSelectedRunner(null)
@@ -436,12 +453,7 @@ export default function Scoreboard({ game }) {
         })
         const scoreUpdates = [data.score, data.error_score].filter(Boolean)
         if (scoreUpdates.length > 0) {
-          setGameScores((previous) => [
-            ...previous.filter(
-              (score) => !scoreUpdates.some((updated) => updated.id === score.id)
-            ),
-            ...scoreUpdates,
-          ])
+          updateGameScores(scoreUpdates)
         }
       } else {
         setCurrentCount(await saveCount(nextCount, pitchThrown, pitcherName))
@@ -718,7 +730,12 @@ export default function Scoreboard({ game }) {
                     const score = teamScores.find((item) => item.inning === inning)
                     return (
                       <TableCell key={inning} align="center">
-                        {score?.score ?? '-'}
+                        {inningScoreDisplayValue(
+                          score?.score,
+                          team,
+                          inning,
+                          currentCount
+                        )}
                       </TableCell>
                     )
                   })}

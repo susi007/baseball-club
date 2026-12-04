@@ -16,6 +16,7 @@ import DeleteIcon from '@mui/icons-material/Delete'
 import { supabase } from './lib/supabaseClient'
 import Scoreboard from './components/game-records/Scoreboard'
 import OrderSheet from './components/game-records/OrderSheet'
+import InningStats from './components/game-records/InningStats'
 
 function TabPanel(props) {
   const { children, value, index, ...other } = props
@@ -46,7 +47,7 @@ export default function GameRecords({ canLeaveOrder, onUnsavedOrderChange, scree
   })
   const updateGame = useCallback((updatedGame) => {
     setGames((previous) => previous.map((game) =>
-      game.id === updatedGame.id ? updatedGame : game
+      game.id === updatedGame.id ? { ...game, ...updatedGame } : game
     ))
   }, [])
 
@@ -316,12 +317,13 @@ export default function GameRecords({ canLeaveOrder, onUnsavedOrderChange, scree
           >
             <Tab label="スコアボード" id="game-tab-0" />
             <Tab label="オーダー表" id="game-tab-1" />
+            <Tab label="成績表" id="game-tab-2" />
           </Tabs>
 
           <div className="game-recording-content">
             {gameTab === 0 && (
               <TabPanel value={gameTab} index={0}>
-                <Scoreboard game={selectedGame} />
+                <Scoreboard game={selectedGame} onGameUpdated={updateGame} />
               </TabPanel>
             )}
             {gameTab === 1 && (
@@ -331,6 +333,11 @@ export default function GameRecords({ canLeaveOrder, onUnsavedOrderChange, scree
                   onUnsavedChange={onUnsavedOrderChange}
                   onGameUpdated={updateGame}
                 />
+              </TabPanel>
+            )}
+            {gameTab === 2 && (
+              <TabPanel value={gameTab} index={2}>
+                <InningStats game={selectedGame} />
               </TabPanel>
             )}
           </div>

@@ -18,6 +18,8 @@ import Scoreboard from './components/game-records/Scoreboard'
 import OrderSheet from './components/game-records/OrderSheet'
 import InningStats from './components/game-records/InningStats'
 
+const EMPTY_LINEUPS = []
+
 function TabPanel(props) {
   const { children, value, index, ...other } = props
 
@@ -40,11 +42,15 @@ export default function GameRecords({ canLeaveOrder, onUnsavedOrderChange, scree
   const [error, setError] = useState('')
   const [selectedGameId, setSelectedGameId] = useState(null)
   const [gameTab, setGameTab] = useState(0)
+  const [temporaryLineups, setTemporaryLineups] = useState({})
   const [gameForm, setGameForm] = useState({
     game_date: new Date().toISOString().split('T')[0],
     home_team: '',
     away_team: '',
   })
+  const updateTemporaryLineups = useCallback((gameId, lineups) => {
+    setTemporaryLineups((previous) => ({ ...previous, [gameId]: lineups }))
+  }, [])
   const updateGame = useCallback((updatedGame) => {
     setGames((previous) => previous.map((game) =>
       game.id === updatedGame.id ? { ...game, ...updatedGame } : game
@@ -323,7 +329,11 @@ export default function GameRecords({ canLeaveOrder, onUnsavedOrderChange, scree
           <div className="game-recording-content">
             {gameTab === 0 && (
               <TabPanel value={gameTab} index={0}>
-                <Scoreboard game={selectedGame} onGameUpdated={updateGame} />
+                <Scoreboard
+                  game={selectedGame}
+                  onGameUpdated={updateGame}
+                  runtimeLineups={temporaryLineups[selectedGame.id] || EMPTY_LINEUPS}
+                />
               </TabPanel>
             )}
             {gameTab === 1 && (
@@ -332,6 +342,8 @@ export default function GameRecords({ canLeaveOrder, onUnsavedOrderChange, scree
                   game={selectedGame}
                   onUnsavedChange={onUnsavedOrderChange}
                   onGameUpdated={updateGame}
+                  runtimeLineups={temporaryLineups[selectedGame.id] || EMPTY_LINEUPS}
+                  onRuntimeLineupsChange={updateTemporaryLineups}
                 />
               </TabPanel>
             )}

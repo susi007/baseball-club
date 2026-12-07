@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Alert,
   Button,
@@ -21,6 +21,7 @@ import {
   Typography,
 } from '@mui/material'
 import DeleteIcon from '@mui/icons-material/Delete'
+import SwapHorizIcon from '@mui/icons-material/SwapHoriz'
 import { supabase } from '../../lib/supabaseClient'
 
 const POSITIONS = [
@@ -36,17 +37,42 @@ const POSITIONS = [
   '指名打者',
 ]
 
-export default function OrderSheet({ game, onUnsavedChange, onGameUpdated }) {
+function mergeLineups(savedLineups, temporaryLineups) {
+  const merged = [...savedLineups]
+  for (const temporaryLineup of temporaryLineups) {
+    const index = merged.findIndex((lineup) =>
+      lineup.team === temporaryLineup.team &&
+      lineup.batting_order === temporaryLineup.batting_order
+    )
+    if (index === -1) merged.push(temporaryLineup)
+    else merged[index] = { ...merged[index], ...temporaryLineup }
+  }
+  return merged
+}
+
+export default function OrderSheet({
+  game,
+  onUnsavedChange,
+  onGameUpdated,
+  runtimeLineups,
+  onRuntimeLineupsChange,
+}) {
   const [lineups, setLineups] = useState([])
   const [changes, setChanges] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [loadError, setLoadError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [autoSaveFailed, setAutoSaveFailed] = useState(false)
+  const [autoSaveRetry, setAutoSaveRetry] = useState(0)
   const [message, setMessage] = useState('')
   const [selectedTeam, setSelectedTeam] = useState('home')
   const [drafts, setDrafts] = useState({})
   const [newBenchOrders, setNewBenchOrders] = useState({ home: [], away: [] })
+  const [substitutionBench, setSubstitutionBench] = useState(null)
+  const [substitutionTargetId, setSubstitutionTargetId] = useState('')
+  const [positionChangeStarter, setPositionChangeStarter] = useState(null)
+  const [positionChangeTargetId, setPositionChangeTargetId] = useState('')
   const [lineupSets, setLineupSets] = useState([])
   const [setsLoading, setSetsLoading] = useState(true)
   const [setsError, setSetsError] = useState('')
@@ -54,6 +80,7 @@ export default function OrderSheet({ game, onUnsavedChange, onGameUpdated }) {
   const [nameDialogOpen, setNameDialogOpen] = useState(false)
   const [setName, setSetName] = useState('')
   const [nameError, setNameError] = useState('')
+  const runtimeLineupsRef = useRef(runtimeLineups)
   const hasUnsavedChanges = Object.keys(drafts).length > 0 ||
     newBenchOrders.home.length > 0 || newBenchOrders.away.length > 0
 
@@ -61,6 +88,10 @@ export default function OrderSheet({ game, onUnsavedChange, onGameUpdated }) {
     onUnsavedChange({ dirty: hasUnsavedChanges, saving })
     return () => onUnsavedChange({ dirty: false, saving: false })
   }, [hasUnsavedChanges, saving, onUnsavedChange])
+
+  useEffect(() => {
+    runtimeLineupsRef.current = runtimeLineups
+  }, [runtimeLineups])
 
   useEffect(() => {
     let active = true
@@ -89,7 +120,7 @@ export default function OrderSheet({ game, onUnsavedChange, onGameUpdated }) {
       if (lineupError) {
         setLoadError(`オーダー表の読み込みに失敗しました: ${lineupError.message}`)
       } else {
-        setLineups(lineupData || [])
+        setLineups(mergeLineups(lineupData || [], runtimeLineupsRef.current || []))
       }
       setLoading(false)
 
@@ -121,6 +152,121 @@ export default function OrderSheet({ game, onUnsavedChange, onGameUpdated }) {
     return () => { active = false }
   }, [game.id, onGameUpdated])
 
+  useEffect(() => {
+    if (loading || loadError) return
+
+    const effectiveLineups = lineups.map((lineup) => ({
+      ...lineup,
+      ...drafts[`${lineup.team}-${lineup.batting_order}`],
+    }))
+    for (const team of ['home', 'away']) {
+      for (const battingOrder of newBenchOrders[team]) {
+        const draft = drafts[`${team}-${battingOrder}`]
+        if (draft?.player_name.trim()) {
+          effectiveLineups.push({
+            team,
+            batting_order: battingOrder,
+            player_name: draft.player_name,
+            position: draft.position,
+          })
+        }
+      }
+    }
+
+    onRuntimeLineupsChange(
+      game.id,
+      effectiveLineups.filter((lineup) => lineup.player_name?.trim())
+    )
+  }, [
+    drafts,
+    game.id,
+    lineups,
+    loadError,
+    loading,
+    newBenchOrders,
+    onRuntimeLineupsChange,
+  ])
+
+  useEffect(() => {
+    if (loading || saving || autoSaveFailed) return undefined
+
+    const changedRows = Object.entries(drafts)
+      .filter(([, draft]) => draft.player_name.trim() && draft.position.trim())
+      .map(([key, draft]) => {
+        const [team, order] = key.split('-')
+        const battingOrder = Number(order)
+        const existing = lineups.find(
+          (lineup) => lineup.team === team && lineup.batting_order === battingOrder
+        )
+        return {
+          game_id: game.id,
+          team,
+          batting_order: battingOrder,
+          player_name: draft.player_name.trim(),
+          position: draft.position.trim(),
+          is_active: existing?.is_active ?? battingOrder <= 9,
+          memo: draft.memo,
+        }
+      })
+
+    if (changedRows.length === 0) {
+      return undefined
+    }
+
+    const timeout = window.setTimeout(async () => {
+      setSaving(true)
+      setError('')
+      setMessage('')
+      try {
+        const { data, error: saveError } = await supabase
+          .from('game_lineups')
+          .upsert(changedRows, { onConflict: 'game_id,team,batting_order' })
+          .select('id, game_id, team, batting_order, player_name, position, is_active, memo')
+        if (saveError) throw saveError
+        if (!data || data.length !== changedRows.length) {
+          throw new Error('保存したオーダーを確認できませんでした。')
+        }
+
+        const savedKeys = new Set(changedRows.map(
+          (row) => `${row.team}-${row.batting_order}`
+        ))
+        setLineups((previous) => [
+          ...previous.filter((lineup) =>
+            !data.some((saved) =>
+              saved.team === lineup.team && saved.batting_order === lineup.batting_order
+            )
+          ),
+          ...data,
+        ])
+        setDrafts((previous) => {
+          const updated = { ...previous }
+          savedKeys.forEach((key) => delete updated[key])
+          return updated
+        })
+        setNewBenchOrders((previous) => ({
+          home: previous.home.filter((order) => !savedKeys.has(`home-${order}`)),
+          away: previous.away.filter((order) => !savedKeys.has(`away-${order}`)),
+        }))
+        setMessage('この試合用のオーダーを自動保存しました。')
+      } catch (err) {
+        setError(`試合用オーダーの自動保存に失敗しました: ${err.message}`)
+        setAutoSaveFailed(true)
+      } finally {
+        setSaving(false)
+      }
+    }, 700)
+
+    return () => window.clearTimeout(timeout)
+  }, [
+    autoSaveFailed,
+    autoSaveRetry,
+    drafts,
+    game.id,
+    lineups,
+    loading,
+    saving,
+  ])
+
   async function swapBattingOrder() {
     if (!window.confirm('先攻と後攻を入れ替えます。オーダーも各チームに追従します。よろしいですか？')) return
 
@@ -148,6 +294,7 @@ export default function OrderSheet({ game, onUnsavedChange, onGameUpdated }) {
   function updateDraft(lineup, battingOrder, field, value) {
     const key = `${selectedTeam}-${battingOrder}`
     setMessage('')
+    setAutoSaveFailed(false)
     setDrafts((prev) => {
       const base = {
         player_name: lineup?.player_name ?? '',
@@ -217,7 +364,78 @@ export default function OrderSheet({ game, onUnsavedChange, onGameUpdated }) {
     }
   }
 
-  async function saveLineups() {
+  async function substituteBenchMember() {
+    const starter = teamLineups.find(
+      (lineup) => lineup.id === Number(substitutionTargetId)
+    )
+    if (!substitutionBench || !starter) return
+
+    try {
+      setSaving(true)
+      setError('')
+      setMessage('')
+      const { data, error: substitutionError } = await supabase.rpc(
+        'substitute_bench_player',
+        {
+          p_game_id: game.id,
+          p_team: selectedTeam,
+          p_bench_lineup_id: substitutionBench.id,
+          p_starter_lineup_id: starter.id,
+        }
+      )
+      if (substitutionError) throw substitutionError
+      setLineups((previous) => [
+        ...previous.filter((lineup) => lineup.team !== selectedTeam),
+        ...data.lineups,
+      ])
+      setChanges(data.changes)
+      setMessage(
+        `${substitutionBench.player_name}選手が${starter.position}に入り、${starter.player_name}選手がベンチに移動しました。`
+      )
+      setSubstitutionBench(null)
+      setSubstitutionTargetId('')
+    } catch (err) {
+      setError(`選手の交代に失敗しました: ${err.message}`)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function swapStarterPositions() {
+    const otherStarter = activeStarters.find(
+      (lineup) => lineup.id === Number(positionChangeTargetId)
+    )
+    if (!positionChangeStarter || !otherStarter) return
+
+    try {
+      setSaving(true)
+      setError('')
+      setMessage('')
+      const { data, error: swapError } = await supabase.rpc('swap_starter_positions', {
+        p_game_id: game.id,
+        p_team: selectedTeam,
+        p_first_lineup_id: positionChangeStarter.id,
+        p_second_lineup_id: otherStarter.id,
+      })
+      if (swapError) throw swapError
+      setLineups((previous) => [
+        ...previous.filter((lineup) => lineup.team !== selectedTeam),
+        ...data.lineups,
+      ])
+      setChanges(data.changes)
+      setMessage(
+        `${positionChangeStarter.player_name}選手と${otherStarter.player_name}選手の守備位置を入れ替えました。`
+      )
+      setPositionChangeStarter(null)
+      setPositionChangeTargetId('')
+    } catch (err) {
+      setError(`スタメンのポジション変更に失敗しました: ${err.message}`)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function saveNamedLineup() {
     const name = setName.trim()
     if (!name) {
       setNameError('オーダーの名前を入力してください。')
@@ -345,6 +563,9 @@ export default function OrderSheet({ game, onUnsavedChange, onGameUpdated }) {
     ...newBenchOrders[selectedTeam],
   ].sort((a, b) => a - b)
   const battingOrders = [...starterOrders, ...benchOrders]
+  const activeStarters = teamLineups.filter(
+    (lineup) => lineup.batting_order <= 9 && lineup.is_active && lineup.player_name.trim()
+  )
 
   function renderLineupRow(battingOrder, benchIndex = null) {
     const lineup = teamLineups.find((row) => row.batting_order === battingOrder)
@@ -373,17 +594,23 @@ export default function OrderSheet({ game, onUnsavedChange, onGameUpdated }) {
             select
             value={position}
             onChange={(event) => updateDraft(lineup, battingOrder, 'position', event.target.value)}
-            slotProps={{ select: { 'aria-label': `${label}のポジション`, displayEmpty: true } }}
+            slotProps={{
+              select: {
+                native: true,
+                'aria-label': `${label}のポジション`,
+                displayEmpty: true,
+              },
+            }}
             size="small"
             fullWidth
             disabled={saving || Boolean(loadError)}
           >
-            <MenuItem value="">選択してください</MenuItem>
+            <option value="">選択してください</option>
             {position && !POSITIONS.includes(position) && (
-              <MenuItem value={position}>{position}（既存）</MenuItem>
+              <option value={position}>{position}（既存）</option>
             )}
             {POSITIONS.map((item) => (
-              <MenuItem key={item} value={item}>{item}</MenuItem>
+              <option key={item} value={item}>{item}</option>
             ))}
           </TextField>
         </TableCell>
@@ -397,8 +624,54 @@ export default function OrderSheet({ game, onUnsavedChange, onGameUpdated }) {
             disabled={saving || Boolean(loadError)}
           />
         </TableCell>
-        {benchIndex !== null && (
+        {benchIndex === null ? (
           <TableCell align="center">
+            <Button
+              size="small"
+              startIcon={<SwapHorizIcon />}
+              disabled={
+                saving ||
+                Boolean(loadError) ||
+                !lineup ||
+                !lineup.is_active ||
+                activeStarters.length < 2 ||
+                hasUnsavedChanges ||
+                game.status === 'completed' ||
+                game.status === 'cancelled'
+              }
+              onClick={() => {
+                setPositionChangeStarter(lineup)
+                setPositionChangeTargetId('')
+                setError('')
+                setMessage('')
+              }}
+            >
+              守備位置入替
+            </Button>
+          </TableCell>
+        ) : (
+          <TableCell align="center" sx={{ whiteSpace: 'nowrap' }}>
+            <Button
+              size="small"
+              startIcon={<SwapHorizIcon />}
+              disabled={
+                saving ||
+                Boolean(loadError) ||
+                !lineup ||
+                hasUnsavedChanges ||
+                game.status === 'completed' ||
+                game.status === 'cancelled' ||
+                activeStarters.length === 0
+              }
+              onClick={() => {
+                setSubstitutionBench(lineup)
+                setSubstitutionTargetId('')
+                setError('')
+                setMessage('')
+              }}
+            >
+              交代
+            </Button>
             <IconButton
               size="small"
               aria-label={`${label}を削除`}
@@ -425,6 +698,7 @@ export default function OrderSheet({ game, onUnsavedChange, onGameUpdated }) {
           onClick={() => {
             setSelectedTeam('home')
             setMessage('')
+            setSubstitutionBench(null)
           }}
           disabled={saving}
           sx={{ mr: 1 }}
@@ -436,6 +710,7 @@ export default function OrderSheet({ game, onUnsavedChange, onGameUpdated }) {
           onClick={() => {
             setSelectedTeam('away')
             setMessage('')
+            setSubstitutionBench(null)
           }}
           disabled={saving}
         >
@@ -451,9 +726,9 @@ export default function OrderSheet({ game, onUnsavedChange, onGameUpdated }) {
       >
         先攻・後攻を入れ替え
       </Button>
-      {hasUnsavedChanges && (
+      {hasUnsavedChanges && !saving && (
         <Typography variant="body2" sx={{ mb: 2 }}>
-          入れ替える前にオーダーの変更を保存してください。
+          選手名とポジションが揃うと、この試合用のオーダーに自動保存されます。保存が完了するまで画面を移動できません。
         </Typography>
       )}
       {!loading && !loadError && (game.play_started || game.status !== 'planning') && (
@@ -463,7 +738,23 @@ export default function OrderSheet({ game, onUnsavedChange, onGameUpdated }) {
       )}
 
       {error && (
-        <Alert severity="error" sx={{ mb: 2 }}>
+        <Alert
+          severity="error"
+          sx={{ mb: 2 }}
+          action={autoSaveFailed && (
+            <Button
+              color="inherit"
+              size="small"
+              onClick={() => {
+                setError('')
+                setAutoSaveFailed(false)
+                setAutoSaveRetry((attempt) => attempt + 1)
+              }}
+            >
+              再試行
+            </Button>
+          )}
+        >
           {error}
         </Alert>
       )}
@@ -472,7 +763,9 @@ export default function OrderSheet({ game, onUnsavedChange, onGameUpdated }) {
       {setsError && <Alert severity="error" sx={{ mb: 2 }}>{setsError} ページを再読み込みしてください。</Alert>}
       {message && <Alert severity="success" sx={{ mb: 2 }}>{message}</Alert>}
       <Typography sx={{ mb: 2 }}>
-        選手名とポジション、必要に応じてメモを入力し、チームごとに名前を付けて保存してください。メモはこの試合にのみ保存されます。
+        入力した選手名は保存完了前でもこの試合のスコアボードで使えます。オーダーはこの試合用に自動保存され、
+        ほかの試合でも使う場合は名前を付けて保存してください。
+        メモはこの試合にのみ保存されます。
       </Typography>
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginBottom: 24 }}>
@@ -508,12 +801,13 @@ export default function OrderSheet({ game, onUnsavedChange, onGameUpdated }) {
               <TableCell>選手名</TableCell>
               <TableCell>ポジション</TableCell>
               <TableCell>メモ</TableCell>
+              <TableCell align="center">操作</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
             {loading ? (
               <TableRow>
-                <TableCell colSpan={4} align="center">
+                <TableCell colSpan={5} align="center">
                   読み込み中...
                 </TableCell>
               </TableRow>
@@ -540,7 +834,7 @@ export default function OrderSheet({ game, onUnsavedChange, onGameUpdated }) {
                 <TableCell>選手名</TableCell>
                 <TableCell>ポジション</TableCell>
                 <TableCell>メモ</TableCell>
-                <TableCell align="center">削除</TableCell>
+                <TableCell align="center">操作</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -571,12 +865,12 @@ export default function OrderSheet({ game, onUnsavedChange, onGameUpdated }) {
       >
         <form onSubmit={(event) => {
           event.preventDefault()
-          saveLineups()
+          saveNamedLineup()
         }}>
           <DialogTitle>オーダーに名前を付けて保存</DialogTitle>
           <DialogContent>
             <Typography sx={{ mb: 1 }}>
-              現在のチームのスタメンとベンチを試合に保存し、メモを除く内容を部員全員が使えるセットとして保存します。
+              現在のチームのスタメンとベンチを、メモを除いて部員全員が使えるセットとして保存します。
               既存の名前を入力すると、確認後に共有セットを上書きできます。
             </Typography>
             {nameError && <Alert severity="error" sx={{ mb: 2 }}>{nameError}</Alert>}
@@ -601,6 +895,118 @@ export default function OrderSheet({ game, onUnsavedChange, onGameUpdated }) {
         </form>
       </Dialog>
 
+      <Dialog
+        open={Boolean(substitutionBench)}
+        onClose={() => {
+          if (!saving) {
+            setSubstitutionBench(null)
+            setSubstitutionTargetId('')
+          }
+        }}
+        fullWidth
+        maxWidth="sm"
+      >
+        <DialogTitle>交代先のポジションを選択</DialogTitle>
+        <DialogContent>
+          <Typography sx={{ mb: 1 }}>
+            {substitutionBench?.player_name}選手と交代するスタメンを選択してください。交代したスタメンはベンチに移動します。
+          </Typography>
+          <TextField
+            select
+            label="交代するポジション"
+            value={substitutionTargetId}
+            onChange={(event) => setSubstitutionTargetId(event.target.value)}
+            slotProps={{ select: { native: true } }}
+            fullWidth
+            required
+            margin="normal"
+            disabled={saving}
+          >
+            <option value="">選択してください</option>
+            {activeStarters.map((starter) => (
+              <option key={starter.id} value={String(starter.id)}>
+                {starter.position}（{starter.player_name}・{starter.batting_order}番）
+              </option>
+            ))}
+          </TextField>
+        </DialogContent>
+        <DialogActions>
+          <Button
+            disabled={saving}
+            onClick={() => {
+              setSubstitutionBench(null)
+              setSubstitutionTargetId('')
+            }}
+          >
+            キャンセル
+          </Button>
+          <Button
+            variant="contained"
+            disabled={saving || !substitutionTargetId}
+            onClick={substituteBenchMember}
+          >
+            {saving ? '交代中...' : '交代する'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(positionChangeStarter)}
+        onClose={() => {
+          if (!saving) {
+            setPositionChangeStarter(null)
+            setPositionChangeTargetId('')
+          }
+        }}
+        fullWidth
+        maxWidth="sm"
+      >
+        <DialogTitle>スタメン同士の守備位置変更</DialogTitle>
+        <DialogContent>
+          <Typography sx={{ mb: 1 }}>
+            {positionChangeStarter?.player_name}選手と、選択したスタメン選手のポジションを入れ替えます。
+          </Typography>
+          <TextField
+            select
+            label="入れ替える相手"
+            value={positionChangeTargetId}
+            onChange={(event) => setPositionChangeTargetId(event.target.value)}
+            slotProps={{ select: { native: true } }}
+            fullWidth
+            required
+            margin="normal"
+            disabled={saving}
+          >
+            <option value="">選択してください</option>
+            {activeStarters
+              .filter((starter) => starter.id !== positionChangeStarter?.id)
+              .map((starter) => (
+                <option key={starter.id} value={String(starter.id)}>
+                  {starter.position}（{starter.player_name}・{starter.batting_order}番）
+                </option>
+              ))}
+          </TextField>
+        </DialogContent>
+        <DialogActions>
+          <Button
+            disabled={saving}
+            onClick={() => {
+              setPositionChangeStarter(null)
+              setPositionChangeTargetId('')
+            }}
+          >
+            キャンセル
+          </Button>
+          <Button
+            variant="contained"
+            disabled={saving || !positionChangeTargetId}
+            onClick={swapStarterPositions}
+          >
+            {saving ? '変更中...' : 'ポジションを入れ替える'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
       {/* 交代履歴 */}
       {changes.length > 0 && (
         <Card sx={{ mb: 3 }}>
@@ -623,10 +1029,14 @@ export default function OrderSheet({ game, onUnsavedChange, onGameUpdated }) {
                 <TableBody>
                   {changes.map((change) => (
                     <TableRow key={change.id}>
-                      <TableCell>{change.inning_top ? '表' : '裏'}</TableCell>
+                      <TableCell>
+                        {change.inning == null
+                          ? `回数未記録・${change.inning_top ? '表' : '裏'}`
+                          : `${change.inning}回 ${change.inning_top ? '表' : '裏'}`}
+                      </TableCell>
                       <TableCell>
                         {change.change_type === 'substitute_in'
-                          ? '交代'
+                          ? 'イン'
                           : change.change_type === 'substitute_out'
                             ? 'アウト'
                             : 'ポジション変更'}

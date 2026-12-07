@@ -92,7 +92,7 @@ export default function InningStats({ game }) {
       {loading ? (
         <Typography>打撃成績を読み込み中...</Typography>
       ) : (
-        <TableContainer component={Paper} sx={{ maxWidth: '100%', overflowX: 'auto' }}>
+        <TableContainer component={Paper} sx={{ maxWidth: '100%', overflow: 'visible' }}>
           <Table size="small" stickyHeader aria-label="イニング別打撃成績">
             <TableHead>
               <TableRow>

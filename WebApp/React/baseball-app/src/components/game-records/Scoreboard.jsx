@@ -141,7 +141,21 @@ function nextBattingOrder(count, team, lineups) {
   return nextOrder ?? orders[0]
 }
 
-export default function Scoreboard({ game, onGameUpdated }) {
+function mergeLineups(savedLineups, runtimeLineups) {
+  const merged = [...savedLineups]
+  for (const runtimeLineup of runtimeLineups) {
+    if (runtimeLineup.batting_order > 9) continue
+    const index = merged.findIndex((lineup) =>
+      lineup.team === runtimeLineup.team &&
+      lineup.batting_order === runtimeLineup.batting_order
+    )
+    if (index === -1) merged.push(runtimeLineup)
+    else merged[index] = { ...merged[index], ...runtimeLineup }
+  }
+  return merged
+}
+
+export default function Scoreboard({ game, onGameUpdated, runtimeLineups = [] }) {
   const [gameScores, setGameScores] = useState([])
   const [currentCount, setCurrentCount] = useState(createInitialCount)
   const [lineups, setLineups] = useState({ home: [], away: [] })
@@ -197,7 +211,7 @@ export default function Scoreboard({ game, onGameUpdated }) {
         if (!active) return
 
         const loadedLineups = { home: [], away: [] }
-        for (const lineup of lineupData || []) {
+        for (const lineup of mergeLineups(lineupData || [], runtimeLineups)) {
           loadedLineups[lineup.team].push(lineup)
         }
         const loadedCount = countData?.game_id === game.id
@@ -227,7 +241,7 @@ export default function Scoreboard({ game, onGameUpdated }) {
     return () => {
       active = false
     }
-  }, [game.id])
+  }, [game.id, runtimeLineups])
 
   function updatePitcherStatistics(statistic) {
     if (!statistic) return
@@ -716,7 +730,7 @@ export default function Scoreboard({ game, onGameUpdated }) {
             </TableRow>
           </TableHead>
           <TableBody>
-            {['home', 'away'].map((team) => {
+            {['away', 'home'].map((team) => {
               const teamScores = gameScores.filter((score) => score.team === team)
               const totalHits = teamScores.reduce((sum, score) => sum + Number(score.hits), 0)
               const totalErrors = teamScores.reduce((sum, score) => sum + Number(score.errors), 0)

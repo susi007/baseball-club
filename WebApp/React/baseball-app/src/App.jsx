@@ -175,10 +175,10 @@ function App({ darkMode, onDarkModeChange }) {
 
   function canLeaveOrder() {
     if (orderEditState.saving) {
-      window.alert('オーダー表の保存または削除が完了するまでお待ちください。')
+      window.alert('オーダー表の更新処理が完了するまでお待ちください。')
       return false
     }
-    return !orderEditState.dirty || window.confirm('オーダー表に未保存の変更があります。破棄して移動しますか？')
+    return true
   }
 
   useEffect(

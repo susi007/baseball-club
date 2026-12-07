@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS public.game_lineup_changes (
         REFERENCES public.game_lineups(id) ON DELETE CASCADE,
     change_type varchar(20) NOT NULL 
         CHECK (change_type IN ('substitute_in', 'substitute_out', 'position_change')),
+    inning integer CHECK (inning > 0),
     inning_top boolean NOT NULL,
     previous_position varchar(50),
     new_position varchar(50),

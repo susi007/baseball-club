@@ -638,8 +638,9 @@ GRANT EXECUTE ON FUNCTION public.is_club_admin() TO authenticated;
 | `id` | `bigint` | 主キー |
 | `game_id` | `bigint` | 試合 ID |
 | `lineup_id` | `bigint` | オーダー表 ID（game_lineups への外部キー） |
-| `change_type` | `varchar(20)` | 変更タイプ（`substitute_in`, `substitute_out`, `position_change`） |
-| `inning_top` | `boolean` | イニング（true = 表、false = 裏） |
+| `change_type` | `varchar(20)` | 変更タイプ（`substitute_in` = イン、`substitute_out` = アウト、`position_change` = ポジション変更） |
+| `inning` | `integer` | 交代が発生した回（既存履歴は未記録の場合がある） |
+| `inning_top` | `boolean` | 表裏（true = 表、false = 裏） |
 | `previous_position` | `varchar(50)` | 変更前のポジション |
 | `new_position` | `varchar(50)` | 変更後のポジション |
 | `substitute_player_name` | `varchar(100)` | 代替選手名 |

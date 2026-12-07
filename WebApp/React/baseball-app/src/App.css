@@ -3244,6 +3244,109 @@ body {
   .scoreboard-batter-teams {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  .order-sheet-lineup-table-container.MuiTableContainer-root {
+    overflow: visible;
+  }
+
+  .order-sheet-lineup-table.MuiTable-root {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .order-sheet-lineup-table thead {
+    display: none;
+  }
+
+  .order-sheet-lineup-table tbody {
+    display: grid;
+    gap: 0.65rem;
+  }
+
+  .order-sheet-lineup-table tbody tr.MuiTableRow-root {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.1rem 0.5rem;
+    padding: 0.45rem;
+    border: 1px solid var(--dads-border-light);
+    border-radius: 0.65rem;
+  }
+
+  .order-sheet-lineup-table tbody td.MuiTableCell-root {
+    display: grid;
+    grid-template-columns: 5rem minmax(0, 1fr);
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+    padding: 0.35rem;
+    border: 0;
+  }
+
+  .order-sheet-lineup-table tbody td:nth-of-type(1) {
+    display: block;
+    grid-column: 1;
+    grid-row: 1;
+    font-weight: 700;
+  }
+
+  .order-sheet-lineup-table tbody td:nth-of-type(2) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .order-sheet-lineup-table tbody td:nth-of-type(2)::before {
+    content: "選手名";
+  }
+
+  .order-sheet-lineup-table tbody td:nth-of-type(3) {
+    grid-column: 1 / -1;
+    grid-row: 3;
+  }
+
+  .order-sheet-lineup-table tbody td:nth-of-type(3)::before {
+    content: "ポジション";
+  }
+
+  .order-sheet-lineup-table tbody td:nth-of-type(4) {
+    grid-column: 1 / -1;
+    grid-row: 4;
+  }
+
+  .order-sheet-lineup-table tbody td:nth-of-type(4)::before {
+    content: "メモ";
+  }
+
+  .order-sheet-lineup-table tbody td:nth-of-type(5) {
+    grid-column: 2;
+    grid-row: 1;
+    display: flex;
+    justify-content: flex-end;
+    padding: 0.15rem;
+  }
+
+  .order-sheet-lineup-table tbody td[colspan] {
+    grid-column: 1 / -1;
+    grid-row: auto;
+    display: block;
+    text-align: center;
+  }
+
+  .order-sheet-lineup-table .MuiFormControl-root {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .order-sheet-lineup-table .MuiInputBase-root {
+    min-height: 2.75rem;
+  }
+
+  .order-sheet-lineup-table tbody td:nth-of-type(5) .MuiButton-root {
+    padding: 0.4rem 0.5rem;
+    font-size: 0.75rem;
+    white-space: nowrap;
+  }
 }
 
 :root[data-theme='dark'] .scoreboard-live-card.MuiCard-root {

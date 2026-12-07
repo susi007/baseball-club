@@ -793,8 +793,12 @@ export default function OrderSheet({
       </div>
 
       {/* オーダー表 */}
-      <TableContainer component={Paper} sx={{ mb: 3 }}>
-        <Table size="small">
+      <TableContainer
+        component={Paper}
+        className="order-sheet-lineup-table-container"
+        sx={{ mb: 3 }}
+      >
+        <Table size="small" className="order-sheet-lineup-table">
           <TableHead>
             <TableRow sx={{ backgroundColor: '#f5f5f5' }}>
               <TableCell align="center">打順</TableCell>
@@ -826,8 +830,12 @@ export default function OrderSheet({
         </Button>
       </div>
       {benchOrders.length > 0 && (
-        <TableContainer component={Paper} sx={{ mb: 2 }}>
-          <Table size="small">
+        <TableContainer
+          component={Paper}
+          className="order-sheet-lineup-table-container"
+          sx={{ mb: 2 }}
+        >
+          <Table size="small" className="order-sheet-lineup-table">
             <TableHead>
               <TableRow sx={{ backgroundColor: '#f5f5f5' }}>
                 <TableCell align="center">番号</TableCell>
